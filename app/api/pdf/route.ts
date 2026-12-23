@@ -1,38 +1,66 @@
+import type { NextRequest } from 'next/server';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { MAX_PDF_BYTES } from '@/lib/study';
+import { database } from '@/lib/db';
+import { privateRoute, RequestError } from '@/lib/private-route';
+import { sampleFaq, sampleNotes } from '@/lib/samples';
+import { isChatSection, MAX_PDF_BYTES } from '@/lib/study';
+import { saveDocument } from '@/lib/workspace-db';
 
 export const runtime = 'nodejs';
+export const maxDuration = 120;
 
-export async function POST(request: Request) {
-  const length = Number(request.headers.get('content-length'));
-  if (length > MAX_PDF_BYTES + 8192) return Response.json({ error: 'Choose a PDF up to 4 MB.' }, { status: 413 });
-
+async function readPdf(file: File) {
+  if (file.size > MAX_PDF_BYTES) throw new RequestError('Choose a PDF up to 4 MB.', 413);
+  const pdfBytes = Buffer.from(await file.arrayBuffer());
+  if (!pdfBytes.subarray(0, 1024).includes('%PDF-')) throw new RequestError('This file does not look like a PDF.', 422);
   try {
-    const form = await request.formData();
-    const file = form.get('pdf');
-    if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.pdf')) {
-      return Response.json({ error: 'Choose a PDF file.' }, { status: 400 });
-    }
-    if (file.size > MAX_PDF_BYTES) return Response.json({ error: 'Choose a PDF up to 4 MB.' }, { status: 413 });
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (!new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) {
-      return Response.json({ error: 'This file does not look like a PDF.' }, { status: 422 });
-    }
-    const pdf = await getDocumentProxy(bytes, { stopAtErrors: true });
+    const pdf = await getDocumentProxy(new Uint8Array(pdfBytes), { stopAtErrors: true });
     try {
-      if (pdf.numPages > 250) return Response.json({ error: 'Split the PDF into files of 250 pages or fewer.' }, { status: 422 });
+      if (pdf.numPages > 250) throw new RequestError('Split the PDF into files of 250 pages or fewer.', 422);
       const { text } = await extractText(pdf, { mergePages: false });
       if (!text.some((page) => page.trim())) {
-        return Response.json({ error: 'No selectable text was found. Use a searchable PDF or run OCR first.' }, { status: 422 });
+        throw new RequestError('No selectable text was found. Use a searchable PDF or run OCR first.', 422);
       }
-      if (text.reduce((total, page) => total + page.length, 0) > 1_000_000) {
-        return Response.json({ error: 'The PDF contains too much text. Split it into smaller files.' }, { status: 422 });
+      if (text.reduce((total, page) => total + page.length, 0) > 200_000) {
+        throw new RequestError('The PDF contains too much text. Split it into smaller files.', 422);
       }
-      return Response.json({ pages: text });
+      return { pdfBytes, pages: text };
     } finally {
       await pdf.loadingTask.destroy();
     }
-  } catch {
-    return Response.json({ error: 'Could not read this PDF. Check that it opens and is not password protected.' }, { status: 422 });
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError('Could not read this PDF. Check that it opens and is not password protected.', 422);
   }
+}
+
+export function POST(request: NextRequest) {
+  return privateRoute(request, async (userId) => {
+    if (Number(request.headers.get('content-length')) > MAX_PDF_BYTES + 8192) throw new RequestError('Choose a PDF up to 4 MB.', 413);
+    const form = await request.formData().catch(() => null);
+    const workspace = form?.get('workspace');
+    if (!isChatSection(workspace) && workspace !== 'resume') throw new RequestError('Choose a workspace.', 400);
+    if (isChatSection(workspace) && form?.get('sample') === 'true') {
+      const sample = workspace === 'notes' ? sampleNotes : sampleFaq;
+      return Response.json(await saveDocument({
+        userId, workspace, name: sample.name, pages: sample.pages, pdf: null, sampleId: sample.id,
+      }), { status: 201 });
+    }
+    const file = form?.get('pdf');
+    if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.pdf')) throw new RequestError('Choose a PDF file.', 400);
+    const { pdfBytes, pages } = await readPdf(file);
+    if (workspace === 'resume') {
+      const name = file.name.slice(0, 250);
+      const text = pages.join('\n').slice(0, 50_000);
+      await database().query(
+        `INSERT INTO resume_upload (user_id, name, text, pdf) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, text = excluded.text, pdf = excluded.pdf`,
+        [userId, name, text, pdfBytes],
+      );
+      return Response.json({ name, text });
+    }
+    return Response.json(await saveDocument({
+      userId, workspace, name: file.name.slice(0, 250), pages, pdf: pdfBytes, sampleId: null,
+    }), { status: 201 });
+  });
 }

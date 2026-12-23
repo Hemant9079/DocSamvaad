@@ -138,3 +138,16 @@ small { color: var(--muted); font-size: 11px; }
   .thread { padding: 13px; }
   .library-body { padding: 12px; }
 }
+.login-page { display: grid; min-height: 100dvh; place-items: center; padding: 20px; background: radial-gradient(ellipse at 60% 10%, #e5dcff, transparent 59%), var(--bg); }
+.login-card { width: min(100%, 440px); padding: 30px; }
+.login-card .brand { padding: 0; margin-bottom: 24px; }
+.login-card h1 { font-size: 28px; letter-spacing: -.04em; }
+.login-card > p { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.login-form { display: grid; gap: 12px; margin-top: 20px; }
+.login-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
+.login-form input { width: 100%; padding: 9px 11px; border: 1px solid #dcd9ea; border-radius: 8px; color: var(--text); }
+.topbar .account { display: flex; min-width: 0; margin-left: auto; gap: 7px; align-items: center; }
+.topbar .account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
+.workspace-error { margin: 0 19px 10px; }
+@media (max-width: 440px) { .topbar .account span { display: none; } }
+.resume-actions { display: flex; align-items: center; gap: 7px; }

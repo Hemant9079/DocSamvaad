@@ -28,32 +28,29 @@ function tokens(text: string) {
     ?.filter((word) => word.length > 1 && !stop.has(word)) ?? [];
 }
 
-export function sourcesFor(question: string, documents: StudyDocument[]): Citation[] {
-  const query = [...new Set(tokens(question))];
-  if (!query.length) return [];
-  const candidates = documents.flatMap((doc) => doc.pages.flatMap((page, index) => {
-    const words = page.trim().split(/\s+/);
-    const chunks = [];
-    for (let offset = 0; offset < words.length; offset += 125) {
-      const excerpt = words.slice(offset, offset + 155).join(' ').slice(0, 1450);
-      const terms = new Set(tokens(excerpt));
-      const matches = query.filter((term) => terms.has(term)).length;
-      if (matches) chunks.push({
-        citation: { document: doc.name, documentId: doc.id, page: index + 1, excerpt },
-        score: matches,
-      });
-      if (offset + 155 >= words.length) break;
+export type ChatSection = 'notes' | 'faq';
+export type SavedDocument = { id: string; name: string; pageCount: number; hasPdf: boolean; sampleId: string | null };
+export type SavedTurn = { id: string; question: string; answer: Answer };
+
+export function isChatSection(value: unknown): value is ChatSection {
+  return value === 'notes' || value === 'faq';
+}
+
+export function chunksFrom(pages: string[]) {
+  return pages.flatMap((text, index) => {
+    const page = text.replace(/\s+/g, ' ').trim();
+    const chunks: { page: number; excerpt: string }[] = [];
+    for (let offset = 0; offset < page.length; ) {
+      const limit = Math.min(offset + 1000, page.length);
+      const wordBoundary = page.lastIndexOf(' ', limit);
+      const end = limit < page.length && wordBoundary > offset + 800 ? wordBoundary : limit;
+      chunks.push({ page: index + 1, excerpt: page.slice(offset, end).trim() });
+      if (end === page.length) break;
+      const nextWord = page.indexOf(' ', end - 150);
+      offset = nextWord > offset && nextWord < end ? nextWord + 1 : end - 150;
     }
     return chunks;
-  })).sort((a, b) => b.score - a.score);
-
-  const seen = new Set<string>();
-  return candidates.flatMap(({ citation }) => {
-    const key = JSON.stringify([citation.documentId, citation.page]);
-    if (seen.has(key)) return [];
-    seen.add(key);
-    return [citation];
-  }).slice(0, 5);
+  });
 }
 
 export function compareResume(resume: string, description: string) {
