@@ -29,20 +29,50 @@ export async function documentSources(userId: string, workspace: ChatSection, qu
   }
   const [embedding] = await embeddings([question], 'query', model);
   const result = await database().query<Citation>(
-    `WITH nearest_on_page AS (
-      SELECT DISTINCT ON (c.document_id, c.page)
-        d.name AS document, d.id AS "documentId", c.page, c.excerpt,
-        c.embedding <=> $4::vector AS distance
+    `WITH scoped_chunks AS MATERIALIZED (
+      SELECT d.name AS document, d.id AS document_id, c.position, c.page, c.excerpt, c.embedding
       FROM study_chunk c JOIN study_document d ON d.id = c.document_id
       WHERE d.user_id = $1 AND d.workspace = $2 AND c.embedding_model = $3
-      ORDER BY c.document_id, c.page, distance, c.position
+    ), lexical_query AS (
+      SELECT string_agg(quote_literal(lexeme), ' | ')::tsquery AS query
+      FROM unnest(tsvector_to_array(to_tsvector('english', $5))) AS terms(lexeme)
+    ), dense_candidates AS (
+      SELECT document_id, position, embedding <=> $4::vector AS distance
+      FROM scoped_chunks
+      WHERE embedding <=> $4::vector < 1
+      ORDER BY distance, document_id, position
+      LIMIT 15
+    ), lexical_candidates AS (
+      SELECT document_id, position, ts_rank_cd(search_vector, query) AS score
+      FROM scoped_chunks
+      CROSS JOIN lexical_query
+      CROSS JOIN LATERAL (SELECT to_tsvector('english', excerpt) AS search_vector) AS lexical
+      WHERE search_vector @@ query
+      ORDER BY score DESC, document_id, position
+      LIMIT 15
+    ), dense_ranked AS (
+      SELECT document_id, position, row_number() OVER (ORDER BY distance, document_id, position) AS rank
+      FROM dense_candidates
+    ), lexical_ranked AS (
+      SELECT document_id, position, row_number() OVER (ORDER BY score DESC, document_id, position) AS rank
+      FROM lexical_candidates
+    ), fused AS (
+      SELECT document_id, position,
+        COALESCE(1.0 / (60 + dense_ranked.rank), 0) +
+        COALESCE(1.0 / (60 + lexical_ranked.rank), 0) AS score,
+        lexical_ranked.rank AS lexical_rank, dense_ranked.rank AS dense_rank
+      FROM dense_ranked FULL JOIN lexical_ranked USING (document_id, position)
+    ), best_per_page AS (
+      SELECT DISTINCT ON (c.document_id, c.page)
+        c.document, c.document_id, c.page, c.excerpt, f.score, f.lexical_rank, f.dense_rank
+      FROM fused f JOIN scoped_chunks c USING (document_id, position)
+      ORDER BY c.document_id, c.page, f.score DESC, f.lexical_rank, f.dense_rank, c.position
     )
-    SELECT document, "documentId", page, excerpt
-    FROM nearest_on_page
-    WHERE distance < 1
-    ORDER BY distance, "documentId", page
+    SELECT document, document_id AS "documentId", page, excerpt
+    FROM best_per_page
+    ORDER BY score DESC, lexical_rank, dense_rank, document_id, page
     LIMIT 5`,
-    [userId, workspace, model, embedding],
+    [userId, workspace, model, embedding, question],
   );
   return result.rows;
 }
