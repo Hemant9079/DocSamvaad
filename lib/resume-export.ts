@@ -1,4 +1,4 @@
-import { normalizeResumeStyle, numericFontSize } from './resume-document.ts';
+import { normalizeEntryLayout, normalizeResumeStyle, numericFontSize } from './resume-document.ts';
 import type { ResumeStyle, StructuredResume } from './resume-document.ts';
 
 function hexToRgb01(hex: string): [number, number, number] {
@@ -181,12 +181,12 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   }
 
   const drawSectionHeading = (heading: string) => {
-    y -= compact ? 5 : 9;
-    ensureSpace(24);
-    drawText(heading.toUpperCase(), marginX, y, baseSize * 1.05, 'F2', accentFill);
-    y -= 3.5;
-    drawRule(y, 0.75);
-    y -= compact ? 11 : 13;
+    y -= compact ? 4 : 8;
+    ensureSpace(22);
+    drawText(heading.toUpperCase(), marginX, y, baseSize * 1.03, 'F2', accentFill);
+    y -= 3;
+    drawRule(y, 0.7);
+    y -= compact ? 9.5 : 12;
   };
 
   if (data.summary?.trim()) {
@@ -202,13 +202,13 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
     drawSectionHeading(section.heading);
 
     if (section.kind === 'skills') {
-      const labelColW = contentW * 0.285;
+      const labelColW = contentW * 0.255;
       const valX = marginX + labelColW;
       const valW = contentW - labelColW;
       for (const row of section.skills) {
         const wrapped = wrapText(row.items, valW, baseSize, false, sans);
         ensureSpace(Math.max(1, wrapped.length) * lineH);
-        drawText('•', marginX + 2, y, baseSize, 'F2', bodyFill);
+        drawText('•', marginX + 2, y, baseSize, 'F1', bodyFill);
         drawText(`${row.category}:`, marginX + 10, y, baseSize, 'F2', accentFill);
         wrapped.forEach((line, idx) => {
           drawText(line, valX, y - idx * lineH, baseSize, 'F1', bodyFill);
@@ -218,13 +218,14 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
       continue;
     }
 
-    for (let i = 0; i < section.entries.length; i += 1) {
-      const entry = section.entries[i];
-      ensureSpace(lineH * 2);
+    const normalizedEntries = section.entries.map((raw) => normalizeEntryLayout(raw, section.heading));
+    for (let i = 0; i < normalizedEntries.length; i += 1) {
+      const entry = normalizedEntries[i];
+      ensureSpace(lineH * 1.5);
 
       let cursorX = marginX;
-      drawText(entry.title, cursorX, y, baseSize * 1.02, 'F2', accentFill);
-      cursorX += measurePdfText(entry.title, baseSize * 1.02, true, sans);
+      drawText(entry.title, cursorX, y, baseSize * 1.02, 'F1', accentFill);
+      cursorX += measurePdfText(entry.title, baseSize * 1.02, false, sans);
 
       if (entry.links?.length) {
         for (const link of entry.links) {
@@ -240,8 +241,8 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
 
       const rightTop = entry.location && entry.subtitle ? entry.location : (entry.date ?? '');
       if (rightTop) {
-        const rw = measurePdfText(rightTop, baseSize, !entry.location, sans);
-        drawText(rightTop, marginX + contentW - rw, y, baseSize, entry.location ? 'F1' : 'F2', bodyFill);
+        const rw = measurePdfText(rightTop, baseSize, false, sans);
+        drawText(rightTop, marginX + contentW - rw, y, baseSize, 'F1', bodyFill);
       }
       y -= lineH;
 
@@ -285,7 +286,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
         y -= lines.length * lineH;
       }
 
-      if (i < section.entries.length - 1) y -= compact ? 3 : 6;
+      if (i < normalizedEntries.length - 1) y -= (entry.bullets.length || entry.techStack ? (compact ? 2.5 : 5) : (compact ? 1 : 3));
     }
   }
 
@@ -562,22 +563,23 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
   for (const section of data.sections) {
     addSectionHeading(section.heading);
     if (section.kind === 'skills') {
-      const col1 = Math.round(contentW * 0.285);
+      const col1 = Math.round(contentW * 0.255);
       const col2 = contentW - col1;
       const rows = section.skills.map((row) =>
-        `<w:tr><w:tc><w:tcPr><w:tcW w:w="${col1}" w:type="dxa"/></w:tcPr>${paraXml(runXml('• ', { bold: true }) + runXml(`${row.category}:`, { bold: true, color: accent }), { after: compact ? 15 : 25 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${col2}" w:type="dxa"/></w:tcPr>${paraXml(runXml(row.items), { after: compact ? 15 : 25 })}</w:tc></w:tr>`,
+        `<w:tr><w:tc><w:tcPr><w:tcW w:w="${col1}" w:type="dxa"/></w:tcPr>${paraXml(runXml('• ') + runXml(`${row.category}:`, { bold: true, color: accent }), { after: compact ? 12 : 22 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${col2}" w:type="dxa"/></w:tcPr>${paraXml(runXml(row.items), { after: compact ? 12 : 22 })}</w:tc></w:tr>`,
       ).join('');
       bodyParts.push(`<w:tbl><w:tblPr><w:tblW w:w="${contentW}" w:type="dxa"/>${noBorders}${noMargins}</w:tblPr><w:tblGrid><w:gridCol w:w="${col1}"/><w:gridCol w:w="${col2}"/></w:tblGrid>${rows}</w:tbl>`);
       continue;
     }
 
-    for (const entry of section.entries) {
+    const normalizedEntries = section.entries.map((raw) => normalizeEntryLayout(raw, section.heading));
+    for (const entry of normalizedEntries) {
       const linkXml = (entry.links ?? []).map((l) => runXml(' | ') + linkRunXml(l.label, l.url)).join('');
       const rightTop = entry.location && entry.subtitle ? entry.location : (entry.date ?? '');
-      const titleLine = runXml(entry.title, { bold: true, color: accent })
+      const titleLine = runXml(entry.title, { color: accent })
         + linkXml
-        + (rightTop ? `<w:r><w:tab/></w:r>${runXml(rightTop, { bold: !entry.location })}` : '');
-      bodyParts.push(paraXml(titleLine, { tabRight: true, before: compact ? 45 : 75, after: 10 }));
+        + (rightTop ? `<w:r><w:tab/></w:r>${runXml(rightTop)}` : '');
+      bodyParts.push(paraXml(titleLine, { tabRight: true, before: compact ? 35 : 65, after: 8 }));
 
       if (entry.subtitle) {
         const subLine = runXml(entry.subtitle, { italic: !entry.location })

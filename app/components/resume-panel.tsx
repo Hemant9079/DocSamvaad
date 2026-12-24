@@ -9,7 +9,7 @@ import {
 import { latexToPlainText } from '@/lib/latex';
 import type { DiffLine } from '@/lib/latex';
 import {
-  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText,
+  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, normalizeEntryLayout, renderResumeLatex, structuredResumeToPlainText,
 } from '@/lib/resume-document';
 import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
@@ -186,11 +186,13 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
               ))}
             </div>
           ) : (
-            section.entries.map((entry, eIdx) => (
-              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '4px' : '7px' }}>
+            section.entries.map((rawEntry, eIdx) => {
+              const entry = normalizeEntryLayout(rawEntry, section.heading);
+              return (
+              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '3px' : '6px' }}>
                 <div className="cv-preview-entry-top">
                   <span>
-                    <strong style={{ color: style.accentColor }}>{entry.title}</strong>
+                    <span style={{ color: style.accentColor }}>{entry.title}</span>
                     {entry.links?.map((link, lIdx) => (
                       <span key={lIdx}>
                         {' | '}
@@ -203,7 +205,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
                   </span>
                 </div>
                 {entry.subtitle && (
-                  <div className="cv-preview-entry-sub">
+                  <div className="cv-preview-entry-sub" style={{ fontStyle: entry.location ? 'normal' : 'italic' }}>
                     <span>{entry.subtitle}</span>
                     {entry.location && entry.date && <span className="cv-right">{entry.date}</span>}
                   </div>
@@ -217,7 +219,8 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
                   </ul>
                 )}
               </div>
-            ))
+              );
+            })
           )}
         </div>
       ))}

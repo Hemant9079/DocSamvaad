@@ -123,20 +123,66 @@ export function numericFontSize(size: ResumeSize): number {
 }
 
 /**
- * Deterministically renders structured resume data into clean, compile-safe LaTeX
- * matching the exact accent color, font family, size, header alignment, and spacing.
+ * Normalizes entries defensively so Education stays 2 crisp lines (never 3 with CGPA bullet)
+ * and inline link words like "Certificate" never drop onto an italic second line.
+ */
+export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string): ResumeEntry {
+  const isEducation = /education|academic/i.test(sectionHeading) || Boolean(entry.location && entry.subtitle);
+  const isCertOrAchievement = /certif|achieve|award|honor/i.test(sectionHeading);
+
+  let subtitle = entry.subtitle?.trim() || undefined;
+  let links = entry.links ? [...entry.links] : [];
+  let bullets = [...entry.bullets];
+
+  // If Gemini put "Certificate" / "Live" / "GitHub" into subtitle, promote it to inline links.
+  if (subtitle && /^(certificate|credential|verify|github|live|demo)(\s*\|\s*(certificate|credential|verify|github|live|demo))*$/i.test(subtitle)) {
+    for (const label of subtitle.split('|').map((s) => s.trim()).filter(Boolean)) {
+      if (!links.some((l) => l.label.toLowerCase() === label.toLowerCase())) {
+        links.push({ label });
+      }
+    }
+    subtitle = undefined;
+  }
+
+  // Collapse Education bullets (e.g. "Computer Science and Engineering; CGPA: 7.10") onto line 2.
+  if (isEducation && bullets.length > 0) {
+    const joined = bullets.join('; ').trim();
+    subtitle = subtitle ? `${subtitle} - ${joined}` : joined;
+    bullets = [];
+  }
+
+  // Keep Certificates single-line if bullets just repeat the title or are filler.
+  if (isCertOrAchievement && bullets.length === 1 && bullets[0].length < 110 && !entry.techStack) {
+    // Keep genuine achievement metrics/details only when not a certificate section.
+    if (/certif/i.test(sectionHeading)) bullets = [];
+  }
+
+  return {
+    ...entry,
+    subtitle,
+    links: links.length ? links : undefined,
+    bullets,
+  };
+}
+
+/**
+ * Deterministically renders structured resume data into exact, 1-page, compile-safe LaTeX:
+ * uniform accent-colored \hrule section lines, tight non-tabularx entry rows,
+ * aligned skills table, regular-weight right-aligned dates, and colorlinks=true.
  */
 export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<ResumeStyle>): string {
   const style = normalizeResumeStyle(rawStyle);
   const accentHex = style.accentColor.slice(1);
   const compact = style.spacing === 'compact';
   const docSize = style.fontSize === '9pt' ? '10pt' : style.fontSize;
-  const marginX = compact ? '0.44in' : '0.58in';
-  const marginY = compact ? '0.36in' : '0.5in';
-  const sectionSpace = compact ? '7pt' : '11pt';
-  const itemSep = compact ? '1pt' : '2.5pt';
-  const entryGap = compact ? '4pt' : '7pt';
-  const bodySizeCmd = style.fontSize === '9pt' ? '\\small\n' : '';
+  const marginX = compact ? '0.46in' : '0.58in';
+  const marginTop = compact ? '0.38in' : '0.5in';
+  const marginBottom = compact ? '0.34in' : '0.46in';
+  const sectionTopSpace = compact ? '6pt' : '10pt';
+  const sectionBottomSpace = compact ? '3pt' : '5pt';
+  const itemSep = compact ? '0.5pt' : '2pt';
+  const entryGap = compact ? '3pt' : '6pt';
+  const bodySizeCmd = style.fontSize === '9pt' ? '\\small' : '';
   const fontPackages = style.fontFamily === 'sans'
     ? '\\usepackage[scaled=0.92]{helvet}\n\\renewcommand{\\familydefault}{\\sfdefault}'
     : '\\usepackage{lmodern}';
@@ -146,38 +192,41 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
     '\\usepackage[T1]{fontenc}',
     '\\usepackage[utf8]{inputenc}',
     fontPackages,
-    `\\usepackage[left=${marginX},right=${marginX},top=${marginY},bottom=${marginY}]{geometry}`,
+    `\\usepackage[left=${marginX},right=${marginX},top=${marginTop},bottom=${marginBottom}]{geometry}`,
     '\\usepackage{xcolor}',
     '\\usepackage{enumitem}',
     '\\usepackage{tabularx}',
-    '\\usepackage{titlesec}',
     `\\definecolor{accent}{HTML}{${accentHex}}`,
     '\\definecolor{bodytext}{HTML}{1E1E24}',
     '\\usepackage[colorlinks=true,urlcolor=accent,linkcolor=accent]{hyperref}',
     '\\pagestyle{empty}',
     '\\setlength{\\parindent}{0pt}',
     '\\setlength{\\parskip}{0pt}',
-    `\\titleformat{\\section}{\\color{accent}\\bfseries\\normalsize\\uppercase}{}{0em}{}[{\\color{accent}\\titlerule[0.7pt]}]`,
-    `\\titlespacing*{\\section}{0pt}{${sectionSpace}}{${compact ? '3.5pt' : '5pt'}}`,
+    '\\setlength{\\tabcolsep}{0pt}',
+    '\\newcommand{\\cvsection}[1]{%',
+    `  \\par\\vspace{${sectionTopSpace}}%`,
+    '  {\\color{accent}\\textbf{\\MakeUppercase{#1}}}\\par\\vspace{1.5pt}%',
+    '  {\\color{accent}\\hrule height 0.65pt}\\vspace{' + sectionBottomSpace + '}%',
+    '}',
     '\\begin{document}',
     '\\color{bodytext}',
-    bodySizeCmd.trimEnd(),
-  ].filter(Boolean);
+    ...(bodySizeCmd ? [bodySizeCmd] : []),
+  ];
 
   // Header
   if (style.headerAlign === 'center') {
     lines.push('\\begin{center}');
-    lines.push(`{\\color{accent}\\fontsize{23}{27}\\selectfont ${escapeLatex(data.name)}}`);
+    lines.push(`{\\color{accent}\\fontsize{25}{29}\\selectfont ${escapeLatex(data.name)}}`);
     if (data.contacts.length) {
       const contactLine = data.contacts
-        .map((c) => `\\textbf{${escapeLatex(c.label)}:} ${renderLatexLink(c.value, c.url ?? c.value)}`)
+        .map((c) => `${escapeLatex(c.label)}: ${renderLatexLink(c.value, c.url ?? c.value)}`)
         .join(' \\enspace|\\enspace ');
-      lines.push(`\\\\[3pt]{\\footnotesize ${contactLine}}`);
+      lines.push(`\\\\[4pt]{\\small ${contactLine}}`);
     }
     lines.push('\\end{center}');
     lines.push(`\\vspace{${compact ? '-4pt' : '0pt'}}`);
   } else {
-    lines.push(`{\\color{accent}\\fontsize{23}{27}\\selectfont ${escapeLatex(data.name)}}\\\\[4pt]`);
+    lines.push(`{\\color{accent}\\fontsize{25}{29}\\selectfont ${escapeLatex(data.name)}}\\par\\vspace{4pt}`);
     if (data.contacts.length) {
       const leftContacts: ResumeContact[] = [];
       const rightContacts: ResumeContact[] = [];
@@ -186,66 +235,70 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
         else rightContacts.push(contact);
       });
       const rows = Math.max(leftContacts.length, rightContacts.length);
-      lines.push('{\\footnotesize');
+      lines.push('{\\small\\renewcommand{\\arraystretch}{1.08}%');
       lines.push('\\begin{tabularx}{\\textwidth}{@{}X r@{}}');
       for (let i = 0; i < rows; i += 1) {
         const left = leftContacts[i]
-          ? `\\textbf{${escapeLatex(leftContacts[i].label)}:} ${renderLatexLink(leftContacts[i].value, leftContacts[i].url ?? leftContacts[i].value)}`
+          ? `${escapeLatex(leftContacts[i].label)}: ${renderLatexLink(leftContacts[i].value, leftContacts[i].url ?? leftContacts[i].value)}`
           : '';
         const right = rightContacts[i]
-          ? `\\textbf{${escapeLatex(rightContacts[i].label)}:} ${renderLatexLink(rightContacts[i].value, rightContacts[i].url ?? rightContacts[i].value)}`
+          ? `${escapeLatex(rightContacts[i].label)}: ${renderLatexLink(rightContacts[i].value, rightContacts[i].url ?? rightContacts[i].value)}`
           : '';
         lines.push(`${left} & ${right} \\\\`);
       }
-      lines.push('\\end{tabularx}}');
+      lines.push('\\end{tabularx}}\\par');
     }
   }
 
   if (data.summary?.trim()) {
-    lines.push('\\section{Summary}');
-    lines.push(`{\\small ${escapeLatex(data.summary.trim())}}`);
+    lines.push('\\cvsection{Summary}');
+    lines.push(`{\\small ${escapeLatex(data.summary.trim())}}\\par`);
   }
 
   for (const section of data.sections) {
-    lines.push(`\\section{${escapeLatex(section.heading)}}`);
+    lines.push(`\\cvsection{${escapeLatex(section.heading)}}`);
     if (section.kind === 'skills') {
-      lines.push('{\\small');
-      lines.push('\\begin{tabular}{@{}p{0.27\\textwidth} p{0.70\\textwidth}@{}}');
+      lines.push('{\\small\\renewcommand{\\arraystretch}{1.12}%');
+      lines.push('\\begin{tabular}{@{}p{0.255\\textwidth} p{0.735\\textwidth}@{}}');
       for (const row of section.skills) {
         lines.push(
           `\\textbullet\\ \\textcolor{accent}{\\textbf{${escapeLatex(row.category)}:}} & ${escapeLatex(row.items)} \\\\`,
         );
       }
-      lines.push('\\end{tabular}}');
+      lines.push('\\end{tabular}}\\par');
       continue;
     }
 
-    for (let idx = 0; idx < section.entries.length; idx += 1) {
-      const entry = section.entries[idx];
+    const isEducationSection = /education|academic/i.test(section.heading);
+    const normalizedEntries = section.entries.map((entry) => normalizeEntryLayout(entry, section.heading));
+
+    for (let idx = 0; idx < normalizedEntries.length; idx += 1) {
+      const entry = normalizedEntries[idx];
       const linkSuffix = entry.links?.length
         ? ' \\textbar\\ ' + entry.links.map((link) => renderLatexLink(link.label, link.url)).join(' \\textbar\\ ')
         : '';
-      const isEducationLike = Boolean(entry.location && entry.subtitle);
+      const isEducationEntry = isEducationSection || Boolean(entry.location && entry.subtitle);
 
-      if (isEducationLike) {
-        lines.push(
-          `\\begin{tabularx}{\\textwidth}{@{}X r@{}}\\textcolor{accent}{\\textbf{${escapeLatex(entry.title)}}} & ${escapeLatex(entry.location ?? '')} \\\\ ${escapeLatex(entry.subtitle ?? '')} & ${escapeLatex(entry.date ?? '')} \\end{tabularx}`,
-        );
+      if (isEducationEntry) {
+        lines.push(`\\noindent\\textcolor{accent}{${escapeLatex(entry.title)}}${linkSuffix}\\hfill ${escapeLatex(entry.location ?? '')}\\par`);
+        if (entry.subtitle || entry.date) {
+          lines.push(`{\\small ${escapeLatex(entry.subtitle ?? '')}\\hfill ${escapeLatex(entry.date ?? '')}}\\par`);
+        }
       } else {
-        const titlePart = `\\textcolor{accent}{\\textbf{${escapeLatex(entry.title)}}}${linkSuffix}`;
-        const datePart = entry.date ? `\\textbf{${escapeLatex(entry.date)}}` : '';
+        const titlePart = `\\textcolor{accent}{${escapeLatex(entry.title)}}${linkSuffix}`;
+        const datePart = entry.date ? escapeLatex(entry.date) : '';
         if (entry.subtitle && !entry.bullets.length && !entry.techStack) {
-          lines.push(`\\begin{tabularx}{\\textwidth}{@{}X r@{}}${titlePart} -- ${escapeLatex(entry.subtitle)} & ${datePart}\\end{tabularx}`);
+          lines.push(`\\noindent ${titlePart} -- ${escapeLatex(entry.subtitle)}\\hfill ${datePart}\\par`);
         } else {
-          lines.push(`\\begin{tabularx}{\\textwidth}{@{}X r@{}}${titlePart} & ${datePart}\\end{tabularx}`);
+          lines.push(`\\noindent ${titlePart}\\hfill ${datePart}\\par`);
           if (entry.subtitle) {
-            lines.push(`{\\small\\textit{${escapeLatex(entry.subtitle)}}}\\\\`);
+            lines.push(`{\\small\\textit{${escapeLatex(entry.subtitle)}}}\\par`);
           }
         }
       }
 
       if (entry.bullets.length || entry.techStack?.trim()) {
-        lines.push(`\\begin{itemize}[leftmargin=1.4em,itemsep=${itemSep},topsep=1.5pt,parsep=0pt,partopsep=0pt]`);
+        lines.push(`\\begin{itemize}[leftmargin=1.35em,itemsep=${itemSep},topsep=1.5pt,parsep=0pt,partopsep=0pt]`);
         for (const bullet of entry.bullets) {
           lines.push(`  \\item {\\small ${escapeLatex(bullet)}}`);
         }
@@ -254,7 +307,11 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
         }
         lines.push('\\end{itemize}');
       }
-      if (idx < section.entries.length - 1) lines.push(`\\vspace{${entryGap}}`);
+
+      if (idx < normalizedEntries.length - 1) {
+        const hasBody = entry.bullets.length > 0 || Boolean(entry.techStack?.trim()) || isEducationEntry;
+        lines.push(`\\vspace{${hasBody ? entryGap : compact ? '1.5pt' : '3pt'}}`);
+      }
     }
   }
 

@@ -303,10 +303,9 @@ small { color: var(--muted); font-size: 11px; }
 .cv-right { text-align: right; white-space: nowrap; }
 .cv-preview-heading { text-transform: uppercase; font-weight: 700; font-size: 1.02em; border-bottom: 1.25px solid; padding-bottom: 2px; margin-bottom: 4px; }
 .cv-preview-skills { display: grid; gap: 2px; }
-.cv-preview-skill-row { display: grid; grid-template-columns: 28% 1fr; gap: 8px; }
+.cv-preview-skill-row { display: grid; grid-template-columns: 25.5% 1fr; gap: 8px; }
 .cv-preview-entry-top, .cv-preview-entry-sub { display: flex; justify-content: space-between; gap: 12px; }
-.cv-preview-entry-sub { font-style: italic; }
-.cv-preview-bullets { margin: 2px 0 0; padding-left: 17px; display: grid; gap: 1.5px; }
+.cv-preview-bullets { margin: 1.5px 0 0; padding-left: 16px; display: grid; gap: 1px; }
 
 /* Dialogs */
 .pdf-dialog { width: min(1040px, 95vw); height: min(88dvh, 860px); padding: 0; color: var(--text); overflow: hidden; }

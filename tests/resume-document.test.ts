@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   DEFAULT_RESUME_STYLE,
   escapeLatex,
+  normalizeEntryLayout,
   normalizeHexColor,
   renderResumeLatex,
   validateStructuredResume,
@@ -73,6 +74,36 @@ describe('renderResumeLatex', () => {
   it('validates structured resume objects strictly', () => {
     assert.ok(validateStructuredResume(SAMPLE_RESUME));
     assert.equal(validateStructuredResume({ name: '', sections: [] }), null);
+  });
+
+  it('keeps Education 2-line and promotes Certificate subtitles to inline links', () => {
+    const edu = normalizeEntryLayout({
+      title: 'Lovely Professional University',
+      location: 'Phagwara, Punjab',
+      subtitle: 'Bachelor of Technology',
+      date: "Aug' 23 - Present",
+      bullets: ['Computer Science and Engineering; CGPA: 7.10'],
+    }, 'Education');
+    assert.equal(edu.bullets.length, 0);
+    assert.equal(edu.subtitle, 'Bachelor of Technology - Computer Science and Engineering; CGPA: 7.10');
+
+    const cert = normalizeEntryLayout({
+      title: 'Cloud Computing | NPTEL',
+      subtitle: 'Certificate',
+      date: "Oct' 25",
+      bullets: ['Course covering foundational cloud computing concepts.'],
+    }, 'Certificates');
+    assert.equal(cert.subtitle, undefined);
+    assert.deepEqual(cert.links, [{ label: 'Certificate' }]);
+    assert.equal(cert.bullets.length, 0);
+  });
+
+  it('uses colored \\hrule section macro instead of titlesec/tabularx entry gaps', () => {
+    const tex = renderResumeLatex(SAMPLE_RESUME, DEFAULT_RESUME_STYLE);
+    assert.ok(tex.includes('\\newcommand{\\cvsection}[1]'));
+    assert.ok(tex.includes('\\color{accent}\\hrule height 0.65pt'));
+    assert.ok(!tex.includes('\\usepackage{titlesec}'));
+    assert.ok(!tex.includes('\\begin{tabularx}{\\textwidth}{@{}X r@{}}\\textcolor{accent}{\\textbf{'));
   });
 });
 
