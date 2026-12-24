@@ -33,6 +33,8 @@ type TailoredLatexResponse = {
   warnings: string[];
   diff: DiffLine[];
   resumeData?: StructuredResume;
+  style?: ResumeStyle;
+  readDirectlyFromPdf?: boolean;
   afterPercent: number | null;
 };
 
@@ -269,6 +271,7 @@ export function ResumePanel({
   const [tailored, setTailored] = useState<TailoredLatexResponse | null>(null);
   const [latexView, setLatexView] = useState<'preview' | 'diff' | 'source'>('preview');
   const [copiedTex, setCopiedTex] = useState(false);
+  const [resumeEdited, setResumeEdited] = useState(false);
 
   const hydratedRef = useRef(false);
 
@@ -312,6 +315,10 @@ export function ResumePanel({
     if (!hydratedRef.current) return;
     writeStorage(STYLE_KEY, style);
   }, [style]);
+
+  useEffect(() => {
+    setResumeEdited(false);
+  }, [resumeName]);
 
   const effectiveResumeText = texSource ? latexToPlainText(texSource) : resume;
   const canCompare = Boolean(effectiveResumeText.trim() && description.trim());
@@ -409,6 +416,7 @@ export function ResumePanel({
     setTailorError('');
     const mode = texSource.trim() ? 'preserve' : 'template';
     const source = mode === 'preserve' ? texSource : resume;
+    const useUploadedPdf = mode === 'template' && Boolean(resumeName) && !resumeEdited;
     try {
       const response = await fetch('/api/resume/latex', {
         method: 'POST',
@@ -420,6 +428,7 @@ export function ResumePanel({
           description,
           fontSize: style.fontSize === '11pt' ? '11pt' : '10pt',
           style,
+          useUploadedPdf,
         }),
       });
       if (!response.ok) {
@@ -427,6 +436,9 @@ export function ResumePanel({
         throw new Error(result.error ?? 'Could not regenerate your CV.');
       }
       const data = await response.json() as Omit<TailoredLatexResponse, 'afterPercent'>;
+      if (data.readDirectlyFromPdf && data.style) {
+        setStyle(data.style);
+      }
       const plainAfter = data.resumeData ? structuredResumeToPlainText(data.resumeData) : latexToPlainText(data.latex);
       const afterMatch = description.trim() ? compareResume(plainAfter, description) : null;
       setTailored({ ...data, afterPercent: afterMatch?.percent ?? null });
@@ -584,7 +596,10 @@ export function ResumePanel({
               onChange={(event) => {
                 const value = event.target.value;
                 if (texSource) setTexSource(value);
-                else onResumeChange(value);
+                else {
+                  onResumeChange(value);
+                  if (resumeName) setResumeEdited(true);
+                }
                 setMatch(null);
                 setReview(null);
                 setTailored(null);
@@ -823,6 +838,7 @@ export function ResumePanel({
                         <div className="answer-heading">
                           <FileCode2 size={15} /> Updated CV
                           {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
+                          {tailored.readDirectlyFromPdf && <span className="mode-pill generated">Style matched from PDF</span>}
                           {match.percent !== null && tailored.afterPercent !== null && (
                             <span className="mode-pill generated">{match.percent}% → {tailored.afterPercent}% match</span>
                           )}

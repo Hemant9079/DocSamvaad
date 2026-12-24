@@ -1,13 +1,24 @@
 import type { NextRequest } from 'next/server';
+import { database } from '@/lib/db';
 import { extractStructuredResume, tailorLatexResume } from '@/lib/gemini';
 import { buildLineDiff, isLatexFontSize, latexToPlainText } from '@/lib/latex';
 import { privateRoute, RequestError } from '@/lib/private-route';
 import { enforceRateLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
+import { MAX_PDF_BYTES } from '@/lib/study';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
+
+async function loadSavedResumePdf(userId: string): Promise<Buffer | undefined> {
+  const result = await database().query<{ pdf: Buffer }>(
+    'SELECT pdf FROM resume_upload WHERE user_id = $1',
+    [userId],
+  );
+  const pdf = result.rows[0]?.pdf;
+  return pdf && pdf.length <= MAX_PDF_BYTES ? pdf : undefined;
+}
 
 export function POST(request: NextRequest) {
   return privateRoute(request, async (userId) => {
@@ -26,6 +37,7 @@ export function POST(request: NextRequest) {
       description?: unknown;
       fontSize?: unknown;
       style?: Partial<ResumeStyle> | null;
+      useUploadedPdf?: unknown;
     } | null;
     try {
       payload = JSON.parse(raw);
@@ -34,17 +46,21 @@ export function POST(request: NextRequest) {
     }
 
     const source = typeof payload?.source === 'string' ? payload.source.trim() : '';
-    if (!source) throw new RequestError('Provide your resume text or .tex file first.', 400);
+    const useUploadedPdf = payload?.useUploadedPdf === true;
+    const pdfBytes = useUploadedPdf ? await loadSavedResumePdf(userId) : undefined;
+    if (!source && !pdfBytes) throw new RequestError('Provide your resume text, PDF, or .tex file first.', 400);
 
     const style = normalizeResumeStyle(payload?.style);
     const description = typeof payload?.description === 'string' ? payload.description.slice(0, 8_000) : '';
 
-    // On-demand structured extraction for exporting PDF/DOCX from a .tex resume.
     if (payload?.mode === 'structured') {
       try {
         const plain = source.includes('\\begin{document}') ? latexToPlainText(source) : source;
-        const { resumeData } = await extractStructuredResume(plain, [], description);
-        return Response.json({ resumeData });
+        const { resumeData, detectedStyle } = await extractStructuredResume(plain, [], description, pdfBytes);
+        return Response.json({
+          resumeData,
+          ...(pdfBytes && detectedStyle ? { style: normalizeResumeStyle(detectedStyle) } : {}),
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Could not convert resume for PDF/DOCX export.';
         throw new RequestError(message, message.startsWith('Set GEMINI_') ? 503 : 502);
@@ -75,6 +91,7 @@ export function POST(request: NextRequest) {
         description,
         fontSize,
         style,
+        pdfBytes: mode === 'template' ? pdfBytes : undefined,
       });
       const diff = mode === 'preserve' ? buildLineDiff(source, result.latex) : [];
       return Response.json({ ...result, diff });

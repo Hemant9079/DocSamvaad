@@ -116,6 +116,8 @@ describe('buildResumePdfBytes', () => {
     assert.ok(text.includes('/Subtype /Link'));
     assert.ok(text.includes('Hemant Kumar'));
     assert.ok(text.includes('SKILLS'));
+    assert.ok(text.includes('(\\225)')); // WinAnsi bullet octal escape (no UTF-8 mojibake)
+    assert.ok(!text.includes('\xC2\x95'));
     assert.ok(text.includes('0.21 0.23 0.48 rg')); // #353B7A accent color
   });
 });

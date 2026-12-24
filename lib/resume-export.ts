@@ -13,34 +13,64 @@ function pdfNum(value: number): string {
   return value.toFixed(2).replace(/\.00$/, '');
 }
 
-function toPdfAscii(text: string): string {
-  return text
-    .replace(/[–—]/g, '-')
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/→/g, '->')
-    .replace(/•/g, '\x95')
-    .replace(/[^\x09\x20-\x7E\x95\xA0-\xFF]/g, ' ');
+const WINANSI_MAP: Record<string, number> = {
+  '•': 0x95,
+  '–': 0x96,
+  '—': 0x97,
+  '‘': 0x91,
+  '’': 0x92,
+  '“': 0x93,
+  '”': 0x94,
+  '…': 0x85,
+  '™': 0x99,
+  '€': 0x80,
+};
+
+function toWinAnsiBytes(text: string): Uint8Array {
+  const bytes: number[] = [];
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0x20;
+    if (ch in WINANSI_MAP) bytes.push(WINANSI_MAP[ch]);
+    else if (code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+      bytes.push(code);
+    } else {
+      bytes.push(0x20);
+    }
+  }
+  return new Uint8Array(bytes);
 }
 
+/**
+ * Escapes text for a WinAnsi Type1 PDF literal string using pure-ASCII octal escapes
+ * for non-ASCII WinAnsi bytes (e.g. \225 for bullet •) so no UTF-8 mojibake (Â•) ever occurs.
+ */
 function pdfEscape(text: string): string {
-  return toPdfAscii(text)
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
+  const normalized = text.replace(/→/g, '->');
+  const bytes = toWinAnsiBytes(normalized);
+  let out = '';
+  for (const byte of bytes) {
+    if (byte === 0x5c) out += '\\\\';
+    else if (byte === 0x28) out += '\\(';
+    else if (byte === 0x29) out += '\\)';
+    else if (byte >= 0x20 && byte <= 0x7e) out += String.fromCharCode(byte);
+    else out += '\\' + byte.toString(8).padStart(3, '0');
+  }
+  return out;
 }
 
 /** Approximate glyph width in pt for built-in Times / Helvetica fonts. */
 function measurePdfText(text: string, size: number, bold = false, sans = false): number {
   let factor = 0;
-  for (const ch of toPdfAscii(text)) {
-    if ('ilIj.,:;|!`\'" '.includes(ch)) factor += sans ? 0.28 : 0.25;
-    else if ('mwMW'.includes(ch)) factor += sans ? 0.86 : 0.82;
-    else if (ch >= 'A' && ch <= 'Z') factor += sans ? 0.68 : 0.66;
+  for (const ch of text.replace(/→/g, '->')) {
+    if ('ilIj.,:;|!`\'"'.includes(ch)) factor += sans ? 0.27 : 0.25;
+    else if (ch === ' ') factor += sans ? 0.30 : 0.28;
+    else if ('mwMW'.includes(ch)) factor += sans ? 0.87 : 0.84;
+    else if (ch >= 'A' && ch <= 'Z') factor += sans ? 0.68 : 0.67;
     else if (ch >= '0' && ch <= '9') factor += 0.52;
-    else factor += sans ? 0.52 : 0.46;
+    else if (ch === '•') factor += 0.38;
+    else factor += sans ? 0.53 : 0.47;
   }
-  return factor * size * (bold ? 1.07 : 1);
+  return factor * size * (bold ? 1.09 : 1);
 }
 
 function wrapText(text: string, maxWidth: number, size: number, bold = false, sans = false): string[] {
@@ -160,7 +190,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
       for (let i = 0; i < rows; i += 1) {
         if (left[i]) {
           const prefix = `${left[i].label}: `;
-          const pw = measurePdfText(prefix, contactSize, true, sans);
+          const pw = measurePdfText(prefix, contactSize, true, sans) + 2.5;
           const vw = measurePdfText(left[i].value, contactSize, false, sans);
           drawText(prefix, marginX, y, contactSize, 'F2', bodyFill);
           drawText(left[i].value, marginX + pw, y, contactSize, 'F1', accentFill);
@@ -168,7 +198,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
         }
         if (right[i]) {
           const prefix = `${right[i].label}: `;
-          const pw = measurePdfText(prefix, contactSize, true, sans);
+          const pw = measurePdfText(prefix, contactSize, true, sans) + 2.5;
           const vw = measurePdfText(right[i].value, contactSize, false, sans);
           const startX = marginX + contentW - (pw + vw);
           drawText(prefix, startX, y, contactSize, 'F2', bodyFill);
@@ -278,7 +308,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
         if (lines.length) {
           const firstAfterPrefix = lines[0].startsWith(prefix) ? lines[0].slice(prefix.length) : lines[0];
           drawText(prefix, textX, y, baseSize, 'F2', bodyFill);
-          drawText(firstAfterPrefix, textX + measurePdfText(prefix, baseSize, true, sans), y, baseSize, 'F1', bodyFill);
+          drawText(firstAfterPrefix, textX + measurePdfText(prefix, baseSize, true, sans) + 1.5, y, baseSize, 'F1', bodyFill);
           for (let li = 1; li < lines.length; li += 1) {
             drawText(lines[li], textX, y - li * lineH, baseSize, 'F1', bodyFill);
           }
@@ -306,7 +336,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   const pageIds: number[] = [];
   for (const page of pages) {
     const stream = page.ops.join('\n');
-    const contentId = addObj(`<< /Length ${encoder.encode(stream).length} >>\nstream\n${stream}\nendstream`);
+    const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
     const annotIds: number[] = [];
     for (const annot of page.annots) {
       const escapedUrl = annot.url.replace(/[()\\]/g, (c) => '\\' + c);
