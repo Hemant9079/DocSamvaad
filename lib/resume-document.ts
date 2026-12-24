@@ -340,7 +340,10 @@ export function structuredResumeToPlainText(data: StructuredResume): string {
 
 export function validateStructuredResume(raw: unknown): StructuredResume | null {
   if (!raw || typeof raw !== 'object') return null;
-  const candidate = raw as Partial<StructuredResume>;
+  const root = Array.isArray(raw) ? raw[0] : raw;
+  if (!root || typeof root !== 'object') return null;
+  const container = root as Record<string, unknown>;
+  const candidate = (container.resume && typeof container.resume === 'object' ? container.resume : container) as Partial<StructuredResume>;
   if (typeof candidate.name !== 'string' || !candidate.name.trim()) return null;
 
   const contacts: ResumeContact[] = Array.isArray(candidate.contacts)
@@ -358,8 +361,11 @@ export function validateStructuredResume(raw: unknown): StructuredResume | null 
   for (const sec of Array.isArray(candidate.sections) ? candidate.sections : []) {
     if (!sec || typeof sec.heading !== 'string' || !sec.heading.trim()) continue;
     const heading = sec.heading.trim().slice(0, 60);
-    if (sec.kind === 'skills' && Array.isArray(sec.skills)) {
-      const skills = sec.skills
+    const kind = typeof sec.kind === 'string' ? sec.kind.toLowerCase().trim() : '';
+    const rawSkills = (sec as { skills?: unknown }).skills;
+    const rawEntries = (sec as { entries?: unknown }).entries;
+    if ((kind === 'skills' || (!kind && Array.isArray(rawSkills))) && Array.isArray(rawSkills)) {
+      const skills = rawSkills
         .filter((r) => r && typeof r.category === 'string' && typeof r.items === 'string' && r.items.trim())
         .map((r) => ({
           category: r.category.trim().slice(0, 50),
@@ -367,11 +373,11 @@ export function validateStructuredResume(raw: unknown): StructuredResume | null 
         }))
         .slice(0, 14);
       if (skills.length) sections.push({ kind: 'skills', heading, skills });
-    } else if (sec.kind === 'entries' && Array.isArray(sec.entries)) {
-      const entries: ResumeEntry[] = sec.entries
+    } else if ((kind === 'entries' || (!kind && Array.isArray(rawEntries))) && Array.isArray(rawEntries)) {
+      const entries: ResumeEntry[] = (rawEntries as Partial<ResumeEntry>[])
         .filter((e) => e && typeof e.title === 'string' && e.title.trim())
         .map((e) => ({
-          title: e.title.trim().slice(0, 140),
+          title: e.title!.trim().slice(0, 140),
           subtitle: typeof e.subtitle === 'string' && e.subtitle.trim() ? e.subtitle.trim().slice(0, 180) : undefined,
           location: typeof e.location === 'string' && e.location.trim() ? e.location.trim().slice(0, 80) : undefined,
           date: typeof e.date === 'string' && e.date.trim() ? e.date.trim().slice(0, 60) : undefined,

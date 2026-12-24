@@ -71,9 +71,17 @@ describe('renderResumeLatex', () => {
     assert.equal(normalizeHexColor('invalid'), '#353B7A');
   });
 
-  it('validates structured resume objects strictly', () => {
+  it('validates structured resume objects strictly and tolerates wrapper/missing kind', () => {
     assert.ok(validateStructuredResume(SAMPLE_RESUME));
     assert.equal(validateStructuredResume({ name: '', sections: [] }), null);
+    const wrapped = validateStructuredResume({
+      resume: {
+        name: 'Hemant',
+        sections: [{ heading: 'Skills', skills: [{ category: 'Lang', items: 'TypeScript' }] }],
+      },
+    });
+    assert.ok(wrapped);
+    assert.equal(wrapped.sections[0].kind, 'skills');
   });
 
   it('keeps Education 2-line and promotes Certificate subtitles to inline links', () => {

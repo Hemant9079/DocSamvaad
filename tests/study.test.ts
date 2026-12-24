@@ -74,6 +74,17 @@ describe('compareResume', () => {
     assert.equal(result.percent, null);
   });
 
+  it('filters out generic job-description boilerplate words', () => {
+    const result = compareResume('React, Node.js', 'Job Title: Full Stack Developer. Basic qualifications: proficiency in React, TypeScript, managers.');
+    assert.ok(result.missing.includes('typescript'));
+    assert.ok(!result.missing.includes('job'));
+    assert.ok(!result.missing.includes('title'));
+    assert.ok(!result.missing.includes('basics'));
+    assert.ok(!result.missing.includes('qualifications'));
+    assert.ok(!result.missing.includes('proficiency'));
+    assert.ok(!result.missing.includes('managers'));
+  });
+
   it('keeps slash-separated skills independent while recognizing CI/CD', () => {
     const result = compareResume('Experience with HTML, CSS, and continuous integration.', 'Skills: HTML/CSS, CI/CD');
     assert.ok(result.phrasesMatched.includes('ci cd'));
