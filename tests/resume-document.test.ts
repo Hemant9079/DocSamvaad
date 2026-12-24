@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   DEFAULT_RESUME_STYLE,
+  ensureSelectedKeywordsIncluded,
   escapeLatex,
   normalizeEntryLayout,
   normalizeHexColor,
   renderResumeLatex,
+  structuredResumeToPlainText,
   validateStructuredResume,
 } from '../lib/resume-document.ts';
 import type { StructuredResume } from '../lib/resume-document.ts';
@@ -104,6 +106,32 @@ describe('renderResumeLatex', () => {
     assert.equal(cert.subtitle, undefined);
     assert.deepEqual(cert.links, [{ label: 'Certificate' }]);
     assert.equal(cert.bullets.length, 0);
+  });
+
+  it('strips trailing colons from skill categories and guarantees selected keywords are added', () => {
+    const cleaned = validateStructuredResume({
+      name: 'Hemant',
+      sections: [{
+        kind: 'skills',
+        heading: 'Skills',
+        skills: [
+          { category: 'Languages:', items: 'Java, Python' },
+          { category: 'Tools/Platforms::', items: 'Git, Linux' },
+        ],
+      }],
+    });
+    assert.ok(cleaned);
+    assert.equal(cleaned.sections[0].kind, 'skills');
+    if (cleaned.sections[0].kind === 'skills') {
+      assert.equal(cleaned.sections[0].skills[0].category, 'Languages');
+      assert.equal(cleaned.sections[0].skills[1].category, 'Tools/Platforms');
+    }
+
+    const guaranteed = ensureSelectedKeywordsIncluded(cleaned, ['TypeScript', 'ci cd', 'Python']);
+    const text = structuredResumeToPlainText(guaranteed.resumeData);
+    assert.ok(text.includes('TypeScript'));
+    assert.ok(text.includes('CI/CD'));
+    assert.deepEqual(guaranteed.autoInserted, ['TypeScript', 'CI/CD']);
   });
 
   it('uses colored \\hrule section macro instead of titlesec/tabularx entry gaps', () => {

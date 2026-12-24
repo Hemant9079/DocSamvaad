@@ -35,6 +35,7 @@ type TailoredLatexResponse = {
   resumeData?: StructuredResume;
   style?: ResumeStyle;
   readDirectlyFromPdf?: boolean;
+  addedKeywords?: string[];
   afterPercent: number | null;
 };
 
@@ -873,6 +874,11 @@ export function ResumePanel({
                         </div>
                       </div>
 
+                      {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (
+                        <p className="notice">
+                          Included keywords: <strong>{tailored.addedKeywords.join(', ')}</strong>
+                        </p>
+                      )}
                       {tailored.warnings.map((warning, idx) => (
                         <p key={idx} className="notice">{warning}</p>
                       ))}

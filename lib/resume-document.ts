@@ -355,6 +355,131 @@ export function structuredResumeToPlainText(data: StructuredResume): string {
   return parts.join('\n');
 }
 
+function formatKeywordLabel(keyword: string): string {
+  const lower = keyword.trim().toLowerCase();
+  const pretty: Record<string, string> = {
+    'ci cd': 'CI/CD',
+    'ci/cd': 'CI/CD',
+    'aws': 'AWS',
+    'gcp': 'GCP',
+    'sql': 'SQL',
+    'nosql': 'NoSQL',
+    'rest api': 'REST API',
+    'restful api': 'RESTful API',
+    'api': 'API',
+    'html': 'HTML',
+    'css': 'CSS',
+    'js': 'JavaScript',
+    'ts': 'TypeScript',
+    'ui': 'UI',
+    'ux': 'UX',
+    'ai': 'AI',
+    'ml': 'ML',
+    'nlp': 'NLP',
+    'llm': 'LLM',
+    'oop': 'OOP',
+    'dsa': 'DSA',
+    'dbms': 'DBMS',
+    'os': 'OS',
+    'cn': 'CN',
+    'nextjs': 'Next.js',
+    'next.js': 'Next.js',
+    'nodejs': 'Node.js',
+    'node.js': 'Node.js',
+    'reactjs': 'React.js',
+    'graphql': 'GraphQL',
+    'postgresql': 'PostgreSQL',
+    'mongodb': 'MongoDB',
+    'mysql': 'MySQL',
+  };
+  if (pretty[lower]) return pretty[lower];
+  return keyword
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.length <= 2 ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function keywordPresentInText(text: string, keyword: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ');
+  const haystack = norm(text);
+  const needle = norm(keyword);
+  if (!needle) return true;
+  if (haystack.includes(needle)) return true;
+  if (needle === 'ci cd' && haystack.includes('cicd')) return true;
+  return false;
+}
+
+function pickSkillRowIndex(skills: ResumeSkillRow[], keyword: string): number {
+  const kw = keyword.toLowerCase();
+  const findBy = (re: RegExp) => skills.findIndex((row) => re.test(row.category));
+  if (/\b(docker|kubernetes|k8s|jenkins|terraform|ansible|nagios|nginx|ci|cd|aws|gcp|azure|cloud|devops|linux|vercel|render|git)\b/.test(kw)) {
+    const idx = findBy(/devops|cloud|tool|platform|infra/i);
+    if (idx >= 0) return idx;
+  }
+  if (/\b(python|java|javascript|typescript|c\+\+|c#|go|golang|rust|sql|ruby|php|kotlin|swift)\b/.test(kw)) {
+    const idx = findBy(/language/i);
+    if (idx >= 0) return idx;
+  }
+  if (/\b(react|next|vue|angular|node|express|spring|django|flask|tailwind|bootstrap|graphql|rest|front|back|web|html|css|redux)\b/.test(kw)) {
+    const idx = findBy(/framework|librar|web|markup|stack/i);
+    if (idx >= 0) return idx;
+  }
+  if (/\b(postgres|mysql|mongo|redis|database|nosql|prisma|supabase|firebase)\b/.test(kw)) {
+    const idx = findBy(/database|data|tool|platform/i);
+    if (idx >= 0) return idx;
+  }
+  const fallback = findBy(/core|fundamental|technical|additional|other|skill/i);
+  return fallback >= 0 ? fallback : Math.max(0, skills.length - 1);
+}
+
+/**
+ * Guarantees every student-selected keyword actually appears in the regenerated resume,
+ * inserting any keyword Gemini omitted into the best-matching Skills row.
+ */
+export function ensureSelectedKeywordsIncluded(
+  data: StructuredResume,
+  selectedKeywords: string[],
+): { resumeData: StructuredResume; addedKeywords: string[]; autoInserted: string[] } {
+  const cleaned = [...new Set(selectedKeywords.map((k) => k.trim()).filter(Boolean))];
+  if (!cleaned.length) return { resumeData: data, addedKeywords: [], autoInserted: [] };
+
+  const currentText = structuredResumeToPlainText(data);
+  const sections: ResumeSection[] = data.sections.map((section) => (
+    section.kind === 'skills'
+      ? { ...section, skills: section.skills.map((row) => ({ ...row })) }
+      : { ...section, entries: section.entries.map((entry) => ({ ...entry, bullets: [...entry.bullets] })) }
+  ));
+
+  const autoInserted: string[] = [];
+  const missingNow = cleaned.filter((kw) => !keywordPresentInText(currentText, kw));
+
+  if (missingNow.length > 0) {
+    let skillsSection = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => s.kind === 'skills');
+    if (!skillsSection) {
+      skillsSection = { kind: 'skills', heading: 'Skills', skills: [{ category: 'Technical Skills', items: '' }] };
+      sections.unshift(skillsSection);
+    }
+    if (!skillsSection.skills.length) {
+      skillsSection.skills.push({ category: 'Additional Skills', items: '' });
+    }
+
+    for (const rawKw of missingNow) {
+      const label = formatKeywordLabel(rawKw);
+      const rowIdx = pickSkillRowIndex(skillsSection.skills, rawKw);
+      const row = skillsSection.skills[rowIdx];
+      row.items = row.items.trim() ? `${row.items.trim().replace(/,\s*$/, '')}, ${label}` : label;
+      autoInserted.push(label);
+    }
+  }
+
+  return {
+    resumeData: { ...data, sections },
+    addedKeywords: cleaned.map(formatKeywordLabel),
+    autoInserted,
+  };
+}
+
 export function validateStructuredResume(raw: unknown): StructuredResume | null {
   if (!raw || typeof raw !== 'object') return null;
   const root = Array.isArray(raw) ? raw[0] : raw;
@@ -385,9 +510,10 @@ export function validateStructuredResume(raw: unknown): StructuredResume | null 
       const skills = rawSkills
         .filter((r) => r && typeof r.category === 'string' && typeof r.items === 'string' && r.items.trim())
         .map((r) => ({
-          category: r.category.trim().slice(0, 50),
-          items: r.items.trim().slice(0, 320),
+          category: r.category.trim().replace(/^[•\-*\s]+/, '').replace(/:+\s*$/, '').trim().slice(0, 50),
+          items: r.items.trim().replace(/^[•\-*\s]+/, '').slice(0, 320),
         }))
+        .filter((r) => r.category.length > 0)
         .slice(0, 14);
       if (skills.length) sections.push({ kind: 'skills', heading, skills });
     } else if ((kind === 'entries' || (!kind && Array.isArray(rawEntries))) && Array.isArray(rawEntries)) {
@@ -408,7 +534,7 @@ export function validateStructuredResume(raw: unknown): StructuredResume | null 
               .slice(0, 4)
             : undefined,
           bullets: Array.isArray(e.bullets)
-            ? e.bullets.filter((b): b is string => typeof b === 'string' && !!b.trim()).map((b) => b.trim().slice(0, 450)).slice(0, 10)
+            ? e.bullets.filter((b): b is string => typeof b === 'string' && !!b.trim()).map((b) => b.trim().replace(/^[•\-*]\s+/, '').slice(0, 450)).slice(0, 10)
             : [],
           techStack: typeof e.techStack === 'string' && e.techStack.trim() ? e.techStack.trim().slice(0, 320) : undefined,
         }))
