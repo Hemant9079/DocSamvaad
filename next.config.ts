@@ -12,7 +12,7 @@ const csp = [
   "frame-src 'self' blob:",
   "object-src 'self' blob:",
   "base-uri 'self'",
-  "form-action 'self'",
+  "form-action 'self' https://www.overleaf.com",
   "frame-ancestors 'self'",
 ].join('; ');
 

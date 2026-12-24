@@ -257,6 +257,36 @@ small { color: var(--muted); font-size: 11px; }
 .history-chip strong, .history-chip span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-chip span { color: var(--muted); font-size: 11px; margin-top: 2px; }
 
+/* LaTeX CV tailor */
+.resume-import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sample.tex-loaded { border-color: var(--primary); background: var(--tint); }
+.tex-lock-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--success-bg); color: var(--success-text); font-size: 12px; font-weight: 500; }
+.tex-lock-banner span { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.latex-tailor { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-strong); display: grid; gap: 10px; }
+.latex-tailor-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.latex-tailor-header h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; }
+.font-size-select { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.font-size-select select { padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--surface-input); color: var(--text); font: inherit; }
+.latex-instruction { font-size: 12px; font-weight: 650; color: var(--text); }
+.keyword-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 12px; font-weight: 500; cursor: pointer; user-select: none; }
+.kw-chip input { margin: 0; accent-color: var(--primary); cursor: pointer; }
+.kw-chip.selected { border-color: var(--primary); background: var(--surface-soft); color: var(--primary-dark); font-weight: 650; }
+.latex-controls-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.custom-kw-group { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 220px; }
+.custom-kw-group input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-input); color: var(--text); font-size: 12px; }
+.kw-bulk-actions { display: flex; align-items: center; gap: 12px; }
+.latex-result { margin-top: 6px; padding: 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); display: grid; gap: 10px; }
+.latex-result-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.latex-export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.latex-summary { font-size: 12px; color: var(--muted); }
+.latex-diff { margin: 0; max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-input); padding: 8px 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.5; }
+.diff-line { display: flex; gap: 10px; padding: 0 12px; white-space: pre-wrap; word-break: break-word; }
+.diff-line > span { flex: none; width: 12px; user-select: none; color: var(--muted); }
+.diff-line.added { background: var(--success-bg); color: var(--success-text); }
+.diff-line.removed { background: var(--warn-bg); color: var(--danger); }
+.latex-code { max-height: 380px; overflow: auto; margin: 0; }
+
 /* Dialogs */
 .pdf-dialog { width: min(1040px, 95vw); height: min(88dvh, 860px); padding: 0; color: var(--text); overflow: hidden; }
 .pdf-dialog[open] { display: flex; flex-direction: column; }
