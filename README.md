@@ -31,6 +31,24 @@ Database setup creates the Better Auth and DocSamvaad tables and enables pgvecto
 
 PostgreSQL saves the original notes and FAQ PDFs, page-level excerpts, 768-dimensional embeddings, and chat turns by account and workspace. Deleting a PDF removes its file and index. Saved answers retain their citation excerpts until you clear the conversation. The most recent imported resume PDF is saved separately. Pasted resume text and job descriptions stay in the browser.
 
-DocSamvaad sends document chunks and questions to Gemini for embedding. If answer generation is configured, it also sends the question and retrieved excerpts to Gemini. PDF uploads support up to 4 MB, 250 pages, and 200,000 extracted characters. Image-only scans need OCR before upload.
+DocSamvaad sends document chunks and questions to Gemini for embedding. If answer generation is configured, it also sends the question and retrieved excerpts to Gemini. PDF uploads support up to 4 MB, 250 pages, and 200,000 extracted characters. Image-only pages can be indexed when the OCR service is configured.
 
 Run `npm run typecheck` or `npm run build` to check the app.
+
+
+## Scanned PDF OCR
+
+DocSamvaad uses Python, PyMuPDF, and Tesseract to read pages without a text layer. PDF chat indexes the recognized text under its original page number. Citation links open the original uploaded PDF.
+
+Build and run the OCR service from the repository root:
+
+```sh
+docker build -t docsamvaad-ocr ./ocr
+docker run --rm -p 127.0.0.1:8080:8080 --env OCR_SERVICE_TOKEN docsamvaad-ocr
+```
+
+Set a private random `OCR_SERVICE_TOKEN` in the environment before starting the container. In your local `.env.local`, set the same `OCR_SERVICE_TOKEN` and set `OCR_SERVICE_URL=http://127.0.0.1:8080/ocr`. Restart Next.js after saving the settings.
+
+For Vercel, deploy the `ocr/` container separately and add its HTTPS `/ocr` URL and shared token to the Vercel project's production environment. Redeploy Next.js. The OCR service receives the uploaded PDF and returns text for the requested pages.
+
+The container includes English recognition. Each upload can request OCR for up to 20 scanned pages. Split larger scans before uploading. When OCR is unavailable, PDFs that already have extractable text can still be indexed using that text.
