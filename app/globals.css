@@ -151,3 +151,15 @@ small { color: var(--muted); font-size: 11px; }
 .workspace-error { margin: 0 19px 10px; }
 @media (max-width: 440px) { .topbar .account span { display: none; } }
 .resume-actions { display: flex; align-items: center; gap: 7px; }
+.delete-account { border: 0; background: transparent; color: #9a2944; font-size: 12px; white-space: nowrap; }
+.delete-dialog { width: min(420px, 92vw); padding: 24px; color: var(--text); }
+.delete-dialog::backdrop { background: #20223d77; }
+.delete-dialog .login-form { margin: 0; }
+.delete-dialog h2 { font-size: 20px; }
+.delete-dialog p { line-height: 1.5; overflow-wrap: anywhere; }
+.delete-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.delete-actions .sample { width: auto; margin: 0; }
+.delete-actions .primary, .delete-actions .primary:hover:not(:disabled) { background: #9a2944; }
+@media (max-width: 520px) {
+  .topbar > span, .topbar > svg, .topbar .account span { display: none; }
+}

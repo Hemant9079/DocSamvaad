@@ -62,7 +62,7 @@ function CitationLinks({ text, id }: { text: string; id: string }) {
   });
 }
 
-export function Workspace({ name }: { name: string }) {
+export function Workspace({ name, email }: { name: string; email: string }) {
   const [section, setSection] = useState<Section>('notes');
   const [chats, setChats] = useState(initialChats);
   const [busy, setBusy] = useState<ChatSection | null>(null);
@@ -215,6 +215,30 @@ export function Workspace({ name }: { name: string }) {
     }
   }
 
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  async function deleteAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (deleting) return;
+    const password = String(new FormData(event.currentTarget).get('password'));
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const result = await authClient.deleteUser({ password });
+      if (result.error || !result.data?.success) {
+        setDeleteError(result.error?.message ?? 'Could not delete your account.');
+        return;
+      }
+      window.location.replace('/');
+    } catch {
+      setDeleteError('Could not confirm deletion. Refresh to check your account status.');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function signOut() {
     setSignOutError('');
     try {
@@ -252,8 +276,23 @@ export function Workspace({ name }: { name: string }) {
 
       <main>
         <header className="topbar"><span>Workspace</span><ChevronRight size={15} /><strong>{current.label}</strong>
-          <div className="account"><span title={name}>{name}</span><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button></div>
+          <div className="account"><span title={name}>{name}</span>
+            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button></div>
         </header>
+        <dialog className="card delete-dialog" ref={deleteDialog} aria-labelledby="delete-title"
+          onCancel={(event) => { if (deleting) event.preventDefault(); }}
+          onClose={() => { deleteDialog.current?.querySelector('form')?.reset(); setDeleteError(''); }}>
+          <form className="login-form" onSubmit={deleteAccount}>
+            <h2 id="delete-title">Permanently delete your account?</h2>
+            <p>This will delete <strong>{email}</strong> and all its PDFs, saved resume, and chat history. This cannot be undone.</p>
+            <label>Current password<input type="password" name="password" required autoComplete="current-password" disabled={deleting} /></label>
+            {deleteError && <p role="alert" className="error">{deleteError}</p>}
+            <div className="delete-actions">
+              <button type="button" className="sample" disabled={deleting} onClick={() => deleteDialog.current?.close()}>Cancel</button>
+              <button type="submit" className="primary" disabled={deleting}>{deleting ? 'Deleting…' : 'Delete Account'}</button>
+            </div>
+          </form>
+        </dialog>
         <div className="main-content">
           {signOutError && <p className="error" role="alert">{signOutError}</p>}
           <section className="hero" aria-labelledby="workspace-heading">

@@ -7,5 +7,5 @@ export default async function Page() {
   const requestHeaders = await headers();
   const configured = authConfigured();
   const user = configured ? await getUser(requestHeaders) : undefined;
-  return user ? <Workspace name={user.name} /> : <Login configured={configured} />;
+  return user ? <Workspace name={user.name} email={user.email} /> : <Login configured={configured} />;
 }
