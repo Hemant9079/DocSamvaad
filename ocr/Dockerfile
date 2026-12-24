@@ -12,4 +12,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY worker.py .
 USER 65532:65532
 EXPOSE 8080
-CMD ["waitress-serve", "--listen=0.0.0.0:8080", "--threads=1", "--max-request-body-size=4194304", "worker:app"]
+CMD ["waitress-serve", "--listen=0.0.0.0:8080", "--threads=2", "--max-request-body-size=4194304", "worker:app"]

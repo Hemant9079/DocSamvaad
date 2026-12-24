@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  chunksFrom,
+  compareResume,
+  hasValidCitations,
+  isChatSection,
+  isStudyDeckKind,
+  isUuid,
+  normalizeCitationNumbers,
+  parseCitationNumbers,
+} from '../lib/study.ts';
+
+describe('citation parsing', () => {
+  it('parses single, repeated, comma-separated, and ranged citations', () => {
+    assert.deepEqual(parseCitationNumbers('Fact [1]. Another [2][3].'), [1, 2, 3]);
+    assert.deepEqual(parseCitationNumbers('Combined [1, 2, 4].'), [1, 2, 4]);
+    assert.deepEqual(parseCitationNumbers('Range [1-3] and [4–5].'), [1, 2, 3, 4, 5]);
+    assert.deepEqual(normalizeCitationNumbers('2-4'), [2, 3, 4]);
+  });
+
+  it('rejects missing or out-of-range citations', () => {
+    assert.equal(hasValidCitations('No sources here.', 3), false);
+    assert.equal(hasValidCitations('Valid claim [1, 2].', 2), true);
+    assert.equal(hasValidCitations('Bad claim [4].', 3), false);
+    assert.equal(hasValidCitations('Zero ref [0].', 3), false);
+  });
+});
+
+describe('chunksFrom', () => {
+  it('prefers sentence/paragraph boundaries and preserves page numbers', () => {
+    const paragraphA = 'Active recall strengthens memory. '.repeat(24).trim();
+    const paragraphB = 'Spaced repetition expands intervals over time. '.repeat(22).trim();
+    const chunks = chunksFrom(['', `${paragraphA}\n\n${paragraphB}`]);
+
+    assert.ok(chunks.length >= 2);
+    assert.ok(chunks.every((chunk) => chunk.page === 2));
+    assert.ok(chunks[0].excerpt.endsWith('.') || chunks[0].excerpt.length <= 1000);
+    assert.ok(chunks[0].excerpt.length > 0);
+  });
+
+  it('skips blank pages safely', () => {
+    assert.deepEqual(chunksFrom(['   ', '\n\n']), []);
+  });
+});
+
+describe('compareResume', () => {
+  it('matches aliases, stemming, and multi-word phrases', () => {
+    const resume = 'Built RESTful APIs in JS and Postgres. Practised ML, unit testing, and deployed services with Docker.';
+    const jd = `
+      Required skills:
+      - JavaScript and PostgreSQL experience
+      - Machine Learning fundamentals
+      - REST API design
+      - Docker containers
+      Nice to have:
+      - Kubernetes
+      - GraphQL
+    `;
+    const result = compareResume(resume, jd);
+
+    assert.ok(result.percent !== null && result.percent > 50);
+    assert.ok(result.phrasesMatched.includes('machine learning'));
+    assert.ok(result.phrasesMatched.includes('rest api'));
+    assert.ok(result.matched.some((term) => term.toLowerCase().includes('javascript') || term === 'js'));
+    assert.ok(result.matched.some((term) => term.toLowerCase().includes('postgres')));
+    assert.ok(result.preferredMissing.includes('kubernetes'));
+    assert.ok(result.preferredMissing.includes('graphql'));
+    assert.ok(!result.requiredMissing.includes('graphql'));
+  });
+
+  it('returns null percent when description has no meaningful terms', () => {
+    const result = compareResume('Python developer', 'and the of with');
+    assert.equal(result.percent, null);
+  });
+
+  it('keeps slash-separated skills independent while recognizing CI/CD', () => {
+    const result = compareResume('Experience with HTML, CSS, and continuous integration.', 'Skills: HTML/CSS, CI/CD');
+    assert.ok(result.phrasesMatched.includes('ci cd'));
+    assert.ok(result.matched.includes('html'));
+    assert.ok(result.matched.includes('css'));
+  });
+});
+
+describe('guards', () => {
+  it('validates sections, deck kinds, and UUIDs', () => {
+    assert.equal(isChatSection('notes'), true);
+    assert.equal(isChatSection('faq'), true);
+    assert.equal(isChatSection('resume'), false);
+    assert.equal(isStudyDeckKind('flashcards'), true);
+    assert.equal(isStudyDeckKind('quiz'), true);
+    assert.equal(isStudyDeckKind('essay'), false);
+    assert.equal(isUuid('550e8400-e29b-41d4-a716-446655440000'), true);
+    assert.equal(isUuid('not-a-uuid'), false);
+  });
+});

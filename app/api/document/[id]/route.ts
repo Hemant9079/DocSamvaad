@@ -1,14 +1,13 @@
 import type { NextRequest } from 'next/server';
 import { database } from '@/lib/db';
 import { privateRoute, RequestError } from '@/lib/private-route';
+import { isUuid } from '@/lib/study';
 
 type Context = { params: Promise<{ id: string }> };
 
 async function documentId(context: Context) {
   const { id } = await context.params;
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    throw new RequestError('Document not found.', 404);
-  }
+  if (!isUuid(id)) throw new RequestError('Document not found.', 404);
   return id;
 }
 

@@ -1,21 +1,27 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
-  ArrowDownToLine, ArrowRight, ArrowUp, BookOpen, BriefcaseBusiness, ChevronRight, CircleHelp,
-  FileText, GraduationCap, LibraryBig, LogOut, Plus, Quote, Sparkles, Trash2, X,
+  ArrowRight, ArrowUp, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
+  Copy, Download, Eye, FileText, GraduationCap, Layers, LibraryBig, LogOut, Moon, Plus,
+  Quote, RefreshCw, Sparkles, Sun, Trash2, X,
 } from 'lucide-react';
-import { compareResume, MAX_PDF_BYTES } from '@/lib/study';
-import type { Answer, ChatSection, SavedDocument, SavedTurn } from '@/lib/study';
+import { MAX_PDF_BYTES } from '@/lib/study';
+import type { Answer, ChatSection, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
+import { MarkdownAnswer } from './components/markdown';
+import { PdfPreview } from './components/pdf-preview';
+import type { PreviewTarget } from './components/pdf-preview';
+import { ResumePanel } from './components/resume-panel';
+import { StudyPanel } from './components/study-panel';
 
 const authClient = createAuthClient();
 
 const sections = {
   notes: {
     label: 'Notes chat', icon: BookOpen, title: 'Talk to your notes.',
-    description: 'Ask questions about your PDFs and find the pages that support each answer.',
+    description: 'Ask follow-up questions about your PDFs, generate flashcards, and preview cited pages.',
     upload: 'Add notes PDF', empty: 'Add a PDF to ask your first question.',
     sample: 'sample-notes',
     questions: ['How does spaced repetition work?', 'What is active recall?', 'How do I practise interleaving?'],
@@ -29,20 +35,50 @@ const sections = {
   },
   resume: {
     label: 'Resume matcher', icon: BriefcaseBusiness, title: 'See how your resume fits.',
-    description: 'Compare your resume with a job description and see which terms overlap.',
+    description: 'Compare skills offline with phrase matching, or run an optional Gemini review.',
   },
 } as const;
 
 type Section = keyof typeof sections;
-type Turn = { id: string; question: string; answer?: Answer };
-type ChatState = Record<ChatSection, { documents: SavedDocument[]; turns: Turn[]; question: string }>;
-const initialChats: ChatState = {
-  notes: { documents: [], turns: [], question: '' },
-  faq: { documents: [], turns: [], question: '' },
+type SubTab = 'chat' | 'study';
+type Turn = {
+  id: string;
+  question: string;
+  answer?: Answer;
+  streamingText?: string;
+  streamingCitations?: Citation[];
+  rewrittenQuery?: string;
 };
+type ChatState = Record<ChatSection, {
+  documents: SavedDocument[];
+  turns: Turn[];
+  decks: StudyDeck[];
+  selectedDocIds: string[];
+  question: string;
+}>;
+
+const initialChats: ChatState = {
+  notes: { documents: [], turns: [], decks: [], selectedDocIds: [], question: '' },
+  faq: { documents: [], turns: [], decks: [], selectedDocIds: [], question: '' },
+};
+
+const THEME_KEY = 'docsamvaad:theme';
 
 function workspaceUrl(section: ChatSection) {
   return '/api/workspace?workspace=' + section;
+}
+
+function formatOcrNotice(ocr?: OcrReport): string | undefined {
+  if (!ocr) return undefined;
+  const parts: string[] = [];
+  if (ocr.ocrPages.length) {
+    parts.push(`OCR read ${ocr.ocrPages.length} scanned page${ocr.ocrPages.length === 1 ? '' : 's'} (p. ${ocr.ocrPages.join(', ')}).`);
+  }
+  if (ocr.skippedPages.length) {
+    const reason = ocr.ocrUnavailable ? 'OCR is currently unavailable' : 'no text was detected';
+    parts.push(`Skipped page${ocr.skippedPages.length === 1 ? '' : 's'} ${ocr.skippedPages.join(', ')} (${reason}).`);
+  }
+  return parts.length ? parts.join(' ') : undefined;
 }
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
@@ -55,30 +91,56 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function CitationLinks({ text, id }: { text: string; id: string }) {
-  return text.split(/(\[\d+\])/).map((part, index) => {
-    const reference = /^\[(\d+)\]$/.exec(part);
-    return reference ? <a key={index} className="inline-citation" href={'#' + id + '-' + reference[1]}>{reference[1]}</a> : part;
-  });
+function exportConversationMarkdown(sectionLabel: string, turns: Turn[]) {
+  const lines = [`# DocSamvaad — ${sectionLabel}`, ''];
+  for (const turn of turns) {
+    lines.push(`## Q: ${turn.question}`, '');
+    if (turn.answer) {
+      lines.push(turn.answer.text, '');
+      if (turn.answer.citations.length) {
+        lines.push('**Sources:**');
+        turn.answer.citations.forEach((c, idx) => {
+          lines.push(`${idx + 1}. *${c.document}* (Page ${c.page}) — "${c.excerpt.slice(0, 260)}${c.excerpt.length > 260 ? '…' : ''}"`);
+        });
+        lines.push('');
+      }
+    }
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `docsamvaad-${sectionLabel.toLowerCase().replace(/\s+/g, '-')}.md`;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export function Workspace({ name, email }: { name: string; email: string }) {
   const [section, setSection] = useState<Section>('notes');
+  const [subTab, setSubTab] = useState<SubTab>('chat');
   const [chats, setChats] = useState(initialChats);
   const [busy, setBusy] = useState<ChatSection | null>(null);
   const [loading, setLoading] = useState<Section | null>(null);
+  const [reindexingId, setReindexingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<Section, string>>>({});
+  const [notices, setNotices] = useState<Partial<Record<Section, string>>>({});
   const [resume, setResume] = useState('');
   const [resumeName, setResumeName] = useState('');
-  const [description, setDescription] = useState('');
-  const [match, setMatch] = useState<ReturnType<typeof compareResume> | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
   const [signOutError, setSignOutError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [darkMode, setDarkMode] = useState(false);
   const threadEnd = useRef<HTMLDivElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
-  const resumeInput = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
   const current = sections[section];
   const CurrentIcon = current.icon;
   const activeChat = section === 'resume' ? null : chats[section];
@@ -86,9 +148,33 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const turnCount = activeChat?.turns.length ?? 0;
 
   useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      const prefersDark = savedTheme ? savedTheme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      setDarkMode(prefersDark);
+      document.documentElement.dataset.theme = prefersDark ? 'dark' : 'light';
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (section !== 'resume' && subTab === 'chat') {
+          event.preventDefault();
+          composerRef.current?.focus();
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [section, subTab]);
+
+  useEffect(() => {
     const controller = new AbortController();
     function read(key: ChatSection) {
-      return requestJson<{ documents: SavedDocument[]; turns: SavedTurn[] }>(
+      return requestJson<{ documents: SavedDocument[]; turns: SavedTurn[]; decks?: StudyDeck[] }>(
         workspaceUrl(key), { signal: controller.signal },
       );
     }
@@ -96,8 +182,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     Promise.all([read('notes'), read('faq'), storedResume]).then(([notes, faq, saved]) => {
       if (controller.signal.aborted) return;
       setChats({
-        notes: { ...notes, question: '' },
-        faq: { ...faq, question: '' },
+        notes: { documents: notes.documents, turns: notes.turns, decks: notes.decks ?? [], selectedDocIds: [], question: '' },
+        faq: { documents: faq.documents, turns: faq.turns, decks: faq.decks ?? [], selectedDocIds: [], question: '' },
       });
       if (saved) {
         setResume(saved.text);
@@ -114,6 +200,17 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     if (turnCount) threadEnd.current?.scrollIntoView({ block: 'nearest' });
   }, [turnCount]);
 
+  function toggleTheme() {
+    const next = !darkMode;
+    setDarkMode(next);
+    document.documentElement.dataset.theme = next ? 'dark' : 'light';
+    try {
+      localStorage.setItem(THEME_KEY, next ? 'dark' : 'light');
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+
   function updateChat(key: ChatSection, update: (previous: ChatState[ChatSection]) => ChatState[ChatSection]) {
     setChats((previous) => ({ ...previous, [key]: update(previous[key]) }));
   }
@@ -122,10 +219,19 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     setErrors((previous) => ({ ...previous, [key]: error }));
   }
 
+  function setNotice(key: Section, notice?: string) {
+    setNotices((previous) => ({ ...previous, [key]: notice }));
+  }
+
+  const handleResumeChange = useCallback((value: string) => {
+    setResume(value);
+  }, []);
+
   async function upload(file: File | undefined, target: Section, sample = false) {
     if ((!file && !sample) || loading) return;
     setLoading(target);
     setError(target);
+    setNotice(target);
     try {
       if (file && file.size > MAX_PDF_BYTES) throw new Error('Choose a PDF up to 4 MB.');
       const data = new FormData();
@@ -134,13 +240,16 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       if (sample) data.set('sample', 'true');
       const options = { method: 'POST', body: data };
       if (target === 'resume') {
-        const saved = await requestJson<{ name: string; text: string }>('/api/pdf', options);
+        const saved = await requestJson<{ name: string; text: string; ocr?: OcrReport }>('/api/pdf', options);
         setResume(saved.text);
         setResumeName(saved.name);
-        setMatch(null);
+        setNotice('resume', formatOcrNotice(saved.ocr));
       } else {
-        const document = await requestJson<SavedDocument>('/api/pdf', options);
-        updateChat(target, (chat) => ({ ...chat, documents: [...chat.documents, document] }));
+        const document = await requestJson<SavedDocument & { ocr?: OcrReport }>('/api/pdf', options);
+        const ocrNotice = formatOcrNotice(document.ocr);
+        const { ocr: _ocr, ...savedDoc } = document;
+        updateChat(target, (chat) => ({ ...chat, documents: [...chat.documents, savedDoc] }));
+        setNotice(target, ocrNotice);
       }
     } catch (error) {
       setError(target, error instanceof Error ? error.message : 'Could not read your PDF.');
@@ -149,25 +258,104 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
+  async function reindex(target: ChatSection, doc: SavedDocument) {
+    if (reindexingId || loading) return;
+    setReindexingId(doc.id);
+    setError(target);
+    setNotice(target);
+    try {
+      const result = await requestJson<{ document: SavedDocument; ocr?: OcrReport }>(`/api/document/${doc.id}/reindex`, { method: 'POST' });
+      updateChat(target, (chat) => ({
+        ...chat,
+        documents: chat.documents.map((existing) => existing.id === doc.id ? result.document : existing),
+      }));
+      const ocrNotice = formatOcrNotice(result.ocr);
+      setNotice(target, ocrNotice ? `Re-indexed "${doc.name}". ${ocrNotice}` : `Re-indexed "${doc.name}" with the current model.`);
+    } catch (error) {
+      setError(target, error instanceof Error ? error.message : 'Could not re-index document.');
+    } finally {
+      setReindexingId(null);
+    }
+  }
+
   async function ask(target: ChatSection, question: string) {
     const value = question.trim();
-    if (!value || !chats[target].documents.length || busy) return;
-    const pending = { id: crypto.randomUUID(), question: value };
+    const chatState = chats[target];
+    if (!value || !chatState.documents.length || busy) return;
+    const pendingId = crypto.randomUUID();
+    const selectedIds = chatState.selectedDocIds.length ? chatState.selectedDocIds : undefined;
     setError(target);
     setBusy(target);
-    updateChat(target, (chat) => ({ ...chat, question: '', turns: [...chat.turns, pending] }));
+    updateChat(target, (chat) => ({
+      ...chat,
+      question: '',
+      turns: [...chat.turns, { id: pendingId, question: value, streamingText: '' }],
+    }));
+
     try {
-      const turn = await requestJson<SavedTurn>(workspaceUrl(target), {
+      const response = await fetch(workspaceUrl(target), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question: value }),
+        body: JSON.stringify({ question: value, documentIds: selectedIds, stream: true }),
       });
-      updateChat(target, (chat) => ({ ...chat, turns: chat.turns.map((existing) =>
-        existing.id === pending.id ? turn : existing) }));
+      if (!response.ok || !response.body) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(result.error ?? 'Could not save the answer.');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let completed = false;
+      try {
+        while (true) {
+          const { done, value: chunk } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(chunk, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const event = JSON.parse(line) as
+              | { type: 'meta'; citations: Citation[]; rewrittenQuery?: string }
+              | { type: 'delta'; text: string }
+              | { type: 'done'; turn: SavedTurn }
+              | { type: 'error'; error: string };
+            if (event.type === 'meta') {
+              updateChat(target, (chat) => ({
+                ...chat,
+                turns: chat.turns.map((existing) => existing.id === pendingId
+                  ? { ...existing, streamingCitations: event.citations, rewrittenQuery: event.rewrittenQuery }
+                  : existing),
+              }));
+            } else if (event.type === 'delta') {
+              updateChat(target, (chat) => ({
+                ...chat,
+                turns: chat.turns.map((existing) => existing.id === pendingId
+                  ? { ...existing, streamingText: (existing.streamingText ?? '') + event.text }
+                  : existing),
+              }));
+            } else if (event.type === 'done') {
+              completed = true;
+              updateChat(target, (chat) => ({
+                ...chat,
+                turns: chat.turns.map((existing) => existing.id === pendingId ? event.turn : existing),
+              }));
+            } else if (event.type === 'error') {
+              throw new Error(event.error);
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (!completed) throw new Error('Connection ended before the answer finished.');
     } catch (error) {
       setError(target, error instanceof Error ? error.message : 'Could not save the answer.');
       updateChat(target, (chat) => ({
-        ...chat, question: chat.question || value, turns: chat.turns.filter(({ id }) => id !== pending.id),
+        ...chat,
+        question: chat.question || value,
+        turns: chat.turns.filter(({ id }) => id !== pendingId),
       }));
     } finally {
       setBusy(null);
@@ -192,7 +380,11 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     setLoading(target);
     try {
       await requestJson<void>('/api/document/' + document.id, { method: 'DELETE' });
-      updateChat(target, (chat) => ({ ...chat, documents: chat.documents.filter(({ id }) => id !== document.id) }));
+      updateChat(target, (chat) => ({
+        ...chat,
+        documents: chat.documents.filter(({ id }) => id !== document.id),
+        selectedDocIds: chat.selectedDocIds.filter((id) => id !== document.id),
+      }));
     } catch (error) {
       setError(target, error instanceof Error ? error.message : 'Could not remove the document.');
     } finally {
@@ -203,21 +395,17 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   async function removeResume() {
     setError('resume');
     setLoading('resume');
+    setNotice('resume');
     try {
       await requestJson<void>('/api/resume', { method: 'DELETE' });
       setResume('');
       setResumeName('');
-      setMatch(null);
     } catch (error) {
       setError('resume', error instanceof Error ? error.message : 'Could not remove the saved resume.');
     } finally {
       setLoading(null);
     }
   }
-
-  const deleteDialog = useRef<HTMLDialogElement>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
 
   async function deleteAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -250,9 +438,37 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  function submitMatch(event: FormEvent<HTMLFormElement>) {
+  function handleDrop(event: DragEvent<HTMLButtonElement>, target: ChatSection) {
     event.preventDefault();
-    if (resume.trim() && description.trim()) setMatch(compareResume(resume, description));
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) void upload(file, target);
+  }
+
+  function toggleDocFilter(target: ChatSection, id: string) {
+    updateChat(target, (chat) => {
+      const exists = chat.selectedDocIds.includes(id);
+      return {
+        ...chat,
+        selectedDocIds: exists ? chat.selectedDocIds.filter((item) => item !== id) : [...chat.selectedDocIds, id],
+      };
+    });
+  }
+
+  function copyAnswer(id: string, text: string) {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    }).catch(() => {});
+  }
+
+  function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, target: ChatSection) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      if (activeChat && activeChat.question.trim() && activeChat.documents.length && !busy) {
+        void ask(target, activeChat.question);
+      }
+    }
   }
 
   return (
@@ -265,26 +481,50 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         <nav aria-label="Workspaces">
           {(Object.keys(sections) as Section[]).map((key) => {
             const Icon = sections[key].icon;
-            return <button key={key} className={section === key ? 'nav-item selected' : 'nav-item'}
-              aria-current={section === key ? 'page' : undefined} onClick={() => setSection(key)}>
-              <Icon size={19} /><span>{sections[key].label}</span><ChevronRight className="nav-arrow" size={15} />
-            </button>;
+            return (
+              <button
+                key={key}
+                className={section === key ? 'nav-item selected' : 'nav-item'}
+                aria-current={section === key ? 'page' : undefined}
+                onClick={() => { setSection(key); setSubTab('chat'); }}
+              >
+                <Icon size={19} /><span>{sections[key].label}</span><ChevronRight className="nav-arrow" size={15} />
+              </button>
+            );
           })}
         </nav>
         <div className="sidebar-footer"><LibraryBig size={17} /> Your study desk</div>
       </aside>
 
       <main>
-        <header className="topbar"><span>Workspace</span><ChevronRight size={15} /><strong>{current.label}</strong>
-          <div className="account"><span title={name}>{name}</span>
-            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button></div>
+        <header className="topbar">
+          <span>Workspace</span><ChevronRight size={15} /><strong>{current.label}</strong>
+          <div className="account">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={darkMode ? 'Light mode' : 'Dark mode'}
+              onClick={toggleTheme}
+            >
+              {darkMode ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+            <span title={name}>{name}</span>
+            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
+            <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button>
+          </div>
         </header>
-        <dialog className="card delete-dialog" ref={deleteDialog} aria-labelledby="delete-title"
+
+        <dialog
+          className="card delete-dialog"
+          ref={deleteDialog}
+          aria-labelledby="delete-title"
           onCancel={(event) => { if (deleting) event.preventDefault(); }}
-          onClose={() => { deleteDialog.current?.querySelector('form')?.reset(); setDeleteError(''); }}>
+          onClose={() => { deleteDialog.current?.querySelector('form')?.reset(); setDeleteError(''); }}
+        >
           <form className="login-form" onSubmit={deleteAccount}>
             <h2 id="delete-title">Permanently delete your account?</h2>
-            <p>This will delete <strong>{email}</strong> and all its PDFs, saved resume, and chat history. This cannot be undone.</p>
+            <p>This will delete <strong>{email}</strong> and all its PDFs, saved resume, study decks, and chat history. This cannot be undone.</p>
             <label>Current password<input type="password" name="password" required autoComplete="current-password" disabled={deleting} /></label>
             {deleteError && <p role="alert" className="error">{deleteError}</p>}
             <div className="delete-actions">
@@ -293,6 +533,9 @@ export function Workspace({ name, email }: { name: string; email: string }) {
             </div>
           </form>
         </dialog>
+
+        <PdfPreview target={preview} onClose={() => setPreview(null)} />
+
         <div className="main-content">
           {signOutError && <p className="error" role="alert">{signOutError}</p>}
           <section className="hero" aria-labelledby="workspace-heading">
@@ -301,110 +544,338 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               <h1 id="workspace-heading">{current.title}</h1>
               <p>{current.description}</p>
             </div>
-            <div className="hero-art" aria-hidden="true"><div className="paper rear" /><div className="paper front"><CurrentIcon size={37} strokeWidth={1.25} /><i /><i /><i /></div><Sparkles className="art-sparkle" size={31} strokeWidth={1.4} /></div>
+            <div className="hero-art" aria-hidden="true">
+              <div className="paper rear" />
+              <div className="paper front"><CurrentIcon size={37} strokeWidth={1.25} /><i /><i /><i /></div>
+              <Sparkles className="art-sparkle" size={31} strokeWidth={1.4} />
+            </div>
           </section>
 
           {!ready ? (
             <div className="card resume-card resume-body">
-              {loadError ? <><p className="error" role="alert">{loadError}</p>
-                <button className="sample" onClick={() => { setLoadError(''); setReload(reload + 1); }}>Retry loading your workspace</button></>
-                : <p role="status">Loading your workspace...</p>}
+              {loadError ? (
+                <>
+                  <p className="error" role="alert">{loadError}</p>
+                  <button className="sample" onClick={() => { setLoadError(''); setReload(reload + 1); }}>Retry loading your workspace</button>
+                </>
+              ) : (
+                <p role="status">Loading your workspace...</p>
+              )}
             </div>
           ) : section !== 'resume' && activeChat && chatMode ? (
             <div className="workspace-grid">
               <section className="card conversation" aria-labelledby="conversation-title">
                 <div className="card-header">
-                  <div className="section-title"><Quote size={17} /><h2 id="conversation-title">Conversation</h2></div>
-                  {turnCount > 0 && <button className="icon-button" title="Clear conversation" aria-label="Clear conversation" disabled={!!busy}
-                    onClick={() => void clear(section)}><Trash2 size={17} /></button>}
+                  <div className="subtabs" role="tablist" aria-label="Workspace mode">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={subTab === 'chat'}
+                      className={subTab === 'chat' ? 'subtab active' : 'subtab'}
+                      onClick={() => setSubTab('chat')}
+                    >
+                      <Quote size={15} /> <span id="conversation-title">Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={subTab === 'study'}
+                      className={subTab === 'study' ? 'subtab active' : 'subtab'}
+                      onClick={() => setSubTab('study')}
+                    >
+                      <Layers size={15} /> Study tools {activeChat.decks.length > 0 && <span className="count">{activeChat.decks.length}</span>}
+                    </button>
+                  </div>
+                  {subTab === 'chat' && turnCount > 0 && (
+                    <div className="header-actions">
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="Export chat as Markdown"
+                        aria-label="Export chat as Markdown"
+                        onClick={() => exportConversationMarkdown(chatMode.label, activeChat.turns)}
+                      >
+                        <Download size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="Clear conversation"
+                        aria-label="Clear conversation"
+                        disabled={!!busy}
+                        onClick={() => void clear(section)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="thread" aria-live="polite">
-                  {!turnCount && <div className="welcome">
-                    <div className="welcome-icon"><Sparkles size={24} /></div>
-                    <h3>What would you like to know?</h3>
-                    <p>{activeChat.documents.length ? 'Ask a question or try one of these prompts.' : chatMode.empty}</p>
-                    <div className="prompts">{chatMode.questions.map((question) => <button key={question}
-                      onClick={() => updateChat(section, (chat) => ({ ...chat, question }))}>{question}<ArrowRight size={15} /></button>)}</div>
-                  </div>}
-                  {activeChat.turns.map(({ id, question, answer }) => {
-                    return <div key={id} className="turn">
-                      <div className="user-message">{question}</div>
-                      <div className="answer"><div className="answer-heading"><Sparkles size={16} /> DocSamvaad</div>
-                        {answer ? <>
-                          <p><CitationLinks text={answer.text} id={id} /></p>
-                          {answer.citations.map((citation, sourceIndex) => {
-                            const document = activeChat.documents.find(({ id }) => id === citation.documentId);
-                            return <details className="source" key={sourceIndex} id={id + '-' + (sourceIndex + 1)} open={answer.mode === 'excerpts' || undefined}>
-                              <summary><span className="source-number">{sourceIndex + 1}</span><span>{citation.document}</span><span className="page-pill">Page {citation.page}</span></summary>
-                              <blockquote>{citation.excerpt}</blockquote>
-                              {document?.hasPdf && <a className="source-link" href={'/api/document/' + document.id + '#page=' + citation.page} target="_blank" rel="noreferrer">Open PDF page <ArrowRight size={14} /></a>}
-                            </details>;
-                          })}
-                        </> : <p>Searching your sources…</p>}
+
+                {subTab === 'study' ? (
+                  <StudyPanel
+                    workspace={section}
+                    documents={activeChat.documents}
+                    selectedDocIds={activeChat.selectedDocIds}
+                    decks={activeChat.decks}
+                    onDeckCreated={(deck) => updateChat(section, (chat) => ({ ...chat, decks: [deck, ...chat.decks] }))}
+                    onDeckDeleted={(id) => updateChat(section, (chat) => ({ ...chat, decks: chat.decks.filter((deck) => deck.id !== id) }))}
+                    onPreviewCitation={(citation) => {
+                      const doc = activeChat.documents.find(({ id }) => id === citation.documentId);
+                      if (doc?.hasPdf) setPreview({ documentId: doc.id, name: doc.name, page: citation.page });
+                    }}
+                  />
+                ) : (
+                  <>
+                    <div className="thread" aria-live="polite">
+                      {!turnCount && (
+                        <div className="welcome">
+                          <div className="welcome-icon"><Sparkles size={24} /></div>
+                          <h3>What would you like to know?</h3>
+                          <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : chatMode.empty}</p>
+                          <div className="prompts">
+                            {chatMode.questions.map((question) => (
+                              <button key={question} onClick={() => updateChat(section, (chat) => ({ ...chat, question }))}>
+                                {question}<ArrowRight size={15} />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {activeChat.turns.map(({ id, question, answer, streamingText, streamingCitations, rewrittenQuery }) => {
+                        const citations = answer?.citations ?? streamingCitations ?? [];
+                        const displayedText = answer?.text ?? streamingText ?? '';
+                        const rewriteLabel = answer?.rewrittenQuery ?? rewrittenQuery;
+                        return (
+                          <div key={id} className="turn">
+                            <div className="user-message">{question}</div>
+                            <div className="answer">
+                              <div className="answer-heading-row">
+                                <div className="answer-heading">
+                                  <Sparkles size={16} /> DocSamvaad
+                                  {answer && (
+                                    <span className={answer.mode === 'generated' ? 'mode-pill generated' : 'mode-pill excerpts'}>
+                                      {answer.mode === 'generated' ? 'AI summary' : 'Source excerpts'}
+                                    </span>
+                                  )}
+                                </div>
+                                {answer && (
+                                  <button
+                                    type="button"
+                                    className="icon-button"
+                                    aria-label="Copy answer"
+                                    title="Copy answer"
+                                    onClick={() => copyAnswer(id, answer.text)}
+                                  >
+                                    {copiedId === id ? <Check size={14} /> : <Copy size={14} />}
+                                  </button>
+                                )}
+                              </div>
+                              {rewriteLabel && (
+                                <p className="rewrite-hint">Searched as: “{rewriteLabel}”</p>
+                              )}
+                              {answer || displayedText ? (
+                                <>
+                                  <MarkdownAnswer text={displayedText} turnId={id} maxCitations={citations.length} />
+                                  {!answer && <span className="stream-cursor" aria-hidden="true" />}
+                                  {citations.map((citation, sourceIndex) => {
+                                    const doc = activeChat.documents.find(({ id: docId }) => docId === citation.documentId);
+                                    return (
+                                      <details
+                                        className="source"
+                                        key={sourceIndex}
+                                        id={`${id}-${sourceIndex + 1}`}
+                                        open={answer?.mode === 'excerpts' || undefined}
+                                      >
+                                        <summary>
+                                          <span className="source-number">{sourceIndex + 1}</span>
+                                          <span>{citation.document}</span>
+                                          <span className="page-pill">Page {citation.page}</span>
+                                          {!doc && <span className="removed-pill">Removed</span>}
+                                        </summary>
+                                        <blockquote>{citation.excerpt}</blockquote>
+                                        {doc?.hasPdf && (
+                                          <div className="source-actions">
+                                            <button
+                                              type="button"
+                                              className="link-button"
+                                              onClick={() => setPreview({ documentId: doc.id, name: doc.name, page: citation.page })}
+                                            >
+                                              <Eye size={14} /> Preview page {citation.page}
+                                            </button>
+                                            <a
+                                              className="source-link"
+                                              href={`/api/document/${doc.id}#page=${citation.page}`}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                            >
+                                              Open tab <ArrowRight size={13} />
+                                            </a>
+                                          </div>
+                                        )}
+                                      </details>
+                                    );
+                                  })}
+                                </>
+                              ) : (
+                                <p>Searching your sources…</p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div ref={threadEnd} />
+                    </div>
+                    {errors[section] && <p className="error workspace-error" role="alert">{errors[section]}</p>}
+                    {activeChat.selectedDocIds.length > 0 && (
+                      <div className="filter-banner">
+                        <span>Searching {activeChat.selectedDocIds.length} selected source{activeChat.selectedDocIds.length === 1 ? '' : 's'}</span>
+                        <button type="button" className="link-button" onClick={() => updateChat(section, (chat) => ({ ...chat, selectedDocIds: [] }))}>
+                          Search all
+                        </button>
                       </div>
-                    </div>;
-                  })}
-                  <div ref={threadEnd} />
-                </div>
-                {errors[section] && <p className="error workspace-error" role="alert">{errors[section]}</p>}
-                <form className="composer" onSubmit={(event) => { event.preventDefault(); void ask(section, activeChat.question); }}>
-                  <input aria-label="Question" placeholder="Ask a question about your documents…" maxLength={700}
-                    value={activeChat.question} onChange={(event) => updateChat(section, (chat) => ({ ...chat, question: event.target.value }))} />
-                  <button className="send" type="submit" aria-label="Send question" disabled={!!busy || !activeChat.question.trim() || !activeChat.documents.length}><ArrowUp size={20} /></button>
-                </form>
+                    )}
+                    <form className="composer" onSubmit={(event) => { event.preventDefault(); void ask(section, activeChat.question); }}>
+                      <textarea
+                        ref={composerRef}
+                        rows={1}
+                        aria-label="Question"
+                        placeholder="Ask a question… (Enter to send, Shift+Enter for new line)"
+                        maxLength={700}
+                        value={activeChat.question}
+                        onKeyDown={(event) => onComposerKeyDown(event, section)}
+                        onChange={(event) => updateChat(section, (chat) => ({ ...chat, question: event.target.value }))}
+                      />
+                      <button
+                        className="send"
+                        type="submit"
+                        aria-label="Send question"
+                        disabled={!!busy || !activeChat.question.trim() || !activeChat.documents.length}
+                      >
+                        <ArrowUp size={20} />
+                      </button>
+                    </form>
+                  </>
+                )}
               </section>
 
               <aside className="card library" aria-labelledby="sources-title">
-                <div className="card-header"><div className="section-title"><LibraryBig size={17} /><h2 id="sources-title">Sources</h2></div><span className="count">{activeChat.documents.length}</span></div>
+                <div className="card-header">
+                  <div className="section-title"><LibraryBig size={17} /><h2 id="sources-title">Sources</h2></div>
+                  <span className="count">{activeChat.documents.length}</span>
+                </div>
                 <div className="library-body">
-                  <input type="file" accept="application/pdf,.pdf" ref={pdfInput} hidden onChange={(event) => {
-                    void upload(event.target.files?.[0], section);
-                    event.target.value = '';
-                  }} />
-                  <button className="upload" disabled={!!loading} onClick={() => pdfInput.current?.click()}>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    ref={pdfInput}
+                    hidden
+                    onChange={(event) => {
+                      void upload(event.target.files?.[0], section);
+                      event.target.value = '';
+                    }}
+                  />
+                  <button
+                    className={dragging ? 'upload dragging' : 'upload'}
+                    disabled={!!loading}
+                    onClick={() => pdfInput.current?.click()}
+                    onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={(event) => handleDrop(event, section)}
+                  >
                     <span className="upload-icon"><Plus size={18} /></span>
-                    <strong>{loading === section ? 'Reading PDF…' : chatMode.upload}</strong><small>Up to 4 MB per file</small>
+                    <strong>{loading === section ? 'Reading PDF…' : dragging ? 'Drop PDF here' : chatMode.upload}</strong>
+                    <small>Drag &amp; drop or click · up to 4 MB</small>
                   </button>
-                  <div className="document-list">{activeChat.documents.map((document) => <div className="document" key={document.id}>
-                    <FileText size={18} /><div><strong title={document.name}>{document.name}</strong><small>{document.pageCount} {document.pageCount === 1 ? 'page' : 'pages'}</small></div>
-                    <button className="icon-button" aria-label={'Remove ' + document.name} title="Remove source"
-                      disabled={!!loading || busy === section} onClick={() => void remove(section, document)}><X size={15} /></button>
-                  </div>)}</div>
-                  {!activeChat.documents.some(({ sampleId }) => sampleId === chatMode.sample) &&
-                    <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}><FileText size={16} /> Try a sample document <ArrowRight size={15} /></button>}
-                  <p className="source-hint"><CircleHelp size={16} /> {section === 'faq' ? 'Use official campus PDFs for questions about your college.' : 'Questions use the PDFs you add to this workspace.'}</p>
+
+                  {notices[section] && <p className="notice" role="status">{notices[section]}</p>}
+
+                  <div className="document-list">
+                    {activeChat.documents.map((doc) => {
+                      const selected = activeChat.selectedDocIds.includes(doc.id);
+                      return (
+                        <div className={selected ? 'document selected-doc' : 'document'} key={doc.id}>
+                          <input
+                            type="checkbox"
+                            className="doc-check"
+                            checked={selected}
+                            aria-label={`Filter chat and study tools to ${doc.name}`}
+                            onChange={() => toggleDocFilter(section, doc.id)}
+                          />
+                          <FileText size={17} />
+                          <div>
+                            <strong title={doc.name}>{doc.name}</strong>
+                            <small>
+                              {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}
+                              {doc.needsReindex && ' · Needs re-index'}
+                            </small>
+                          </div>
+                          <div className="doc-actions">
+                            {doc.needsReindex && (
+                              <button
+                                type="button"
+                                className="icon-button warn-icon"
+                                title="Re-index with current embedding model"
+                                aria-label={`Re-index ${doc.name}`}
+                                disabled={!!reindexingId || !!loading}
+                                onClick={() => void reindex(section, doc)}
+                              >
+                                <RefreshCw size={14} className={reindexingId === doc.id ? 'spin' : undefined} />
+                              </button>
+                            )}
+                            {doc.hasPdf && (
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Preview PDF"
+                                aria-label={`Preview ${doc.name}`}
+                                onClick={() => setPreview({ documentId: doc.id, name: doc.name, page: 1 })}
+                              >
+                                <Eye size={14} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label={`Remove ${doc.name}`}
+                              title="Remove source"
+                              disabled={!!loading || busy === section}
+                              onClick={() => void remove(section, doc)}
+                            >
+                              <X size={15} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {!activeChat.documents.some(({ sampleId }) => sampleId === chatMode.sample) && (
+                    <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>
+                      <FileText size={16} /> Try a sample document <ArrowRight size={15} />
+                    </button>
+                  )}
+                  <p className="source-hint">
+                    <CircleHelp size={16} />
+                    {activeChat.documents.length > 0
+                      ? 'Checkboxes scope questions & flashcards to specific PDFs.'
+                      : section === 'faq'
+                        ? 'Use official campus PDFs for questions about your college.'
+                        : 'Questions use the PDFs you add to this workspace.'}
+                  </p>
                 </div>
               </aside>
             </div>
           ) : (
-            <form className="card resume-card" onSubmit={submitMatch}>
-              <div className="card-header"><div className="section-title"><BriefcaseBusiness size={17} /><h2>Compare resume and job</h2></div></div>
-              <div className="resume-body">
-                <div className="resume-fields">
-                  <div className="field"><label htmlFor="resume">Your resume</label>
-                    <input type="file" accept="application/pdf,.pdf" ref={resumeInput} hidden onChange={(event) => { void upload(event.target.files?.[0], 'resume'); event.target.value = ''; }} />
-                    <button type="button" className="sample" disabled={!!loading} onClick={() => resumeInput.current?.click()}><ArrowDownToLine size={16} /> {loading === 'resume' ? 'Reading PDF…' : resumeName || 'Import resume PDF'}</button>
-                    {resumeName && <div className="resume-actions">
-                      <a className="source-link" href="/api/resume?pdf">Download saved PDF</a>
-                      <button type="button" className="icon-button" disabled={!!loading} aria-label="Remove saved resume" title="Remove saved resume" onClick={() => void removeResume()}><Trash2 size={16} /></button>
-                    </div>}
-                    <textarea id="resume" placeholder="Or paste your resume here…" maxLength={50_000} value={resume}
-                      onChange={(event) => { setResume(event.target.value); setMatch(null); }} />
-                    {errors.resume && <p role="alert" className="error">{errors.resume}</p>}
-                  </div>
-                  <div className="field"><label htmlFor="job">Job description</label><textarea id="job" placeholder="Paste the role, responsibilities, and requirements…" maxLength={25_000} value={description}
-                    onChange={(event) => { setDescription(event.target.value); setMatch(null); }} /></div>
-                </div>
-                <button type="submit" className="primary" disabled={!resume.trim() || !description.trim() || loading === 'resume'}>Compare resume <ArrowRight size={17} /></button>
-                {match && <div className="match" aria-live="polite">
-                  <h3>{match.percent === null ? 'Add more detail to the job description' : match.percent + '% keyword overlap'}</h3>
-                  {match.percent !== null && <div className="match-columns">
-                    <div><h4>Found in your resume</h4><div className="tags">{match.matched.length ? match.matched.map((term) => <span key={term}>{term}</span>) : 'No matching terms found.'}</div></div>
-                    <div><h4>Missing from your resume</h4><div className="tags missing">{match.missing.length ? match.missing.map((term) => <span key={term}>{term}</span>) : 'All selected terms are present.'}</div></div>
-                  </div>}
-                </div>}
-              </div>
-            </form>
+            <ResumePanel
+              resume={resume}
+              resumeName={resumeName}
+              loading={loading === 'resume'}
+              error={errors.resume}
+              notice={notices.resume}
+              onResumeChange={handleResumeChange}
+              onUpload={(file) => void upload(file, 'resume')}
+              onRemoveResume={() => void removeResume()}
+            />
           )}
         </div>
       </main>

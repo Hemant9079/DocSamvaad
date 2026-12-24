@@ -2,9 +2,9 @@
 
 A Next.js and TypeScript student workspace with email/password accounts, private PDF libraries, and saved chat history.
 
-- **Notes chat** searches your PDF library with Gemini embeddings and cites the original pages.
-- **College FAQ** searches your own handbook and policy documents. Its built-in sample is fictional.
-- **Resume matcher** compares a pasted or imported PDF resume with a job description. Resume comparison runs in the browser after text extraction.
+- **Notes chat** searches your PDF library with hybrid Gemini + PostgreSQL full-text retrieval, streams cited Markdown answers, supports follow-up questions, lets you filter by specific PDFs, preview cited pages in-app, and generate **flashcards** & **practice quizzes** with local spaced-repetition tracking.
+- **College FAQ** searches your own handbook and policy documents with the same chat and study tools. Its built-in sample is fictional.
+- **Resume matcher** compares a pasted or imported PDF resume with a job description offline in your browser (with alias, stemming, phrase, and must-have vs nice-to-have matching), plus an optional **AI review** button powered by Gemini.
 
 ## Set up
 
@@ -17,7 +17,7 @@ Use Node.js 22 or newer and a PostgreSQL database that supports pgvector. Create
 | `BETTER_AUTH_URL` | The app origin, such as `http://localhost:3000` for local development. Open the app at this same origin. |
 | `GEMINI_API_KEY` | Required for indexing documents and searching notes and FAQs. |
 | `GEMINI_EMBEDDING_MODEL` | Optional. Defaults to `gemini-embedding-2`. Use the same model for upload and search. If you change models, re-upload existing documents to index them again. |
-| `GEMINI_MODEL` | Optional Gemini text generation model. Leave blank to get cited excerpts. |
+| `GEMINI_MODEL` | Optional Gemini text generation model (e.g. `gemini-3.8-flash`). Leave blank to get cited excerpts. |
 
 ```sh
 npm ci
@@ -33,7 +33,7 @@ PostgreSQL saves the original notes and FAQ PDFs, page-level excerpts, 768-dimen
 
 DocSamvaad sends document chunks and questions to Gemini for embedding. If answer generation is configured, it also sends the question and retrieved excerpts to Gemini. PDF uploads support up to 4 MB, 250 pages, and 200,000 extracted characters. Image-only pages can be indexed when the OCR service is configured.
 
-Run `npm run typecheck` or `npm run build` to check the app.
+Run `npm run typecheck`, `npm test`, or `npm run build` to check the app. If upgrading from an older schema, rerun `npm run db:setup` to add the GIN/HNSW indexes, `content_hash`, `study_deck`, and `api_rate_limit` tables safely.
 
 
 ## Scanned PDF OCR
@@ -51,4 +51,4 @@ Set a private random `OCR_SERVICE_TOKEN` in the environment before starting the 
 
 For Vercel, deploy the `ocr/` container separately and add its HTTPS `/ocr` URL and shared token to the Vercel project's production environment. Redeploy Next.js. The OCR service receives the uploaded PDF and returns text for the requested pages.
 
-The container includes English recognition. Each upload can request OCR for up to 20 scanned pages. Split larger scans before uploading. When OCR is unavailable, PDFs that already have extractable text can still be indexed using that text.
+The container includes English recognition and a `GET /health` endpoint. To enable Hindi + English OCR without paid tools, install `tesseract-ocr-hin` in `ocr/Dockerfile` and set `OCR_LANGUAGE=hin+eng`. Each upload can request OCR for up to `MAX_SCAN_PAGES` scanned pages (default `20`). Split larger scans before uploading. When OCR is unavailable, PDFs that already have extractable text can still be indexed using that text and DocSamvaad will report which pages were skipped.
