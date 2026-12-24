@@ -4,10 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowDownToLine, ArrowRight, BriefcaseBusiness, Check, Clock, Copy,
-  Download, ExternalLink, FileCode2, Lock, Plus, Sparkles, Trash2, X,
+  Download, ExternalLink, FileCode2, FileText, Lock, Palette, Plus, Sparkles, Trash2, X,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
-import type { DiffLine, LatexFontSize } from '@/lib/latex';
+import type { DiffLine } from '@/lib/latex';
+import {
+  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText,
+} from '@/lib/resume-document';
+import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
+import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
 import { compareResume } from '@/lib/study';
 import type { ResumeComparison, ResumeReview } from '@/lib/study';
 
@@ -27,6 +32,7 @@ type TailoredLatexResponse = {
   preambleLocked: boolean;
   warnings: string[];
   diff: DiffLine[];
+  resumeData?: StructuredResume;
   afterPercent: number | null;
 };
 
@@ -35,6 +41,7 @@ const DRAFT_JD_KEY = 'docsamvaad:jd-draft';
 const MATCH_HISTORY_KEY = 'docsamvaad:match-history';
 const TEX_SOURCE_KEY = 'docsamvaad:resume-tex';
 const TEX_NAME_KEY = 'docsamvaad:resume-tex-name';
+const STYLE_KEY = 'docsamvaad:resume-style';
 const MAX_TEX_BYTES = 100_000;
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -88,6 +95,136 @@ function openInOverleaf(latex: string) {
   form.remove();
 }
 
+function ResumeLivePreview({ data, style }: { data: StructuredResume; style: ResumeStyle }) {
+  const compact = style.spacing === 'compact';
+  const fontStack = style.fontFamily === 'sans'
+    ? 'Inter, "Segoe UI", Arial, sans-serif'
+    : 'Georgia, "Times New Roman", serif';
+  const leftContacts = data.contacts.filter((_, i) => i % 2 === 0);
+  const rightContacts = data.contacts.filter((_, i) => i % 2 === 1);
+  const contactRows = Math.max(leftContacts.length, rightContacts.length);
+
+  return (
+    <div
+      className="cv-preview-sheet"
+      style={{
+        fontFamily: fontStack,
+        fontSize: style.fontSize === '9pt' ? '10.5px' : style.fontSize === '11pt' ? '12.5px' : '11.5px',
+        padding: compact ? '20px 24px' : '28px 32px',
+        lineHeight: compact ? 1.28 : 1.4,
+      }}
+    >
+      <div
+        className="cv-preview-name"
+        style={{
+          color: style.accentColor,
+          textAlign: style.headerAlign,
+          fontSize: compact ? '24px' : '27px',
+        }}
+      >
+        {data.name}
+      </div>
+
+      {style.headerAlign === 'center' ? (
+        <div className="cv-preview-contacts-center">
+          {data.contacts.map((c, idx) => (
+            <span key={idx}>
+              {idx > 0 && ' | '}
+              <strong>{c.label}:</strong>{' '}
+              <span style={{ color: style.accentColor }}>{c.value}</span>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="cv-preview-contacts-grid">
+          {Array.from({ length: contactRows }).map((_, i) => (
+            <div key={i} className="cv-preview-contact-row">
+              <span>
+                {leftContacts[i] && (
+                  <>
+                    <strong>{leftContacts[i].label}:</strong>{' '}
+                    <span style={{ color: style.accentColor }}>{leftContacts[i].value}</span>
+                  </>
+                )}
+              </span>
+              <span className="cv-right">
+                {rightContacts[i] && (
+                  <>
+                    <strong>{rightContacts[i].label}:</strong>{' '}
+                    <span style={{ color: style.accentColor }}>{rightContacts[i].value}</span>
+                  </>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data.summary && (
+        <div className="cv-preview-section" style={{ marginTop: compact ? '8px' : '12px' }}>
+          <div className="cv-preview-heading" style={{ color: style.accentColor, borderColor: style.accentColor }}>
+            Summary
+          </div>
+          <p>{data.summary}</p>
+        </div>
+      )}
+
+      {data.sections.map((section, sIdx) => (
+        <div key={sIdx} className="cv-preview-section" style={{ marginTop: compact ? '8px' : '12px' }}>
+          <div className="cv-preview-heading" style={{ color: style.accentColor, borderColor: style.accentColor }}>
+            {section.heading}
+          </div>
+          {section.kind === 'skills' ? (
+            <div className="cv-preview-skills">
+              {section.skills.map((row, rIdx) => (
+                <div key={rIdx} className="cv-preview-skill-row">
+                  <span style={{ color: style.accentColor }}>
+                    • <strong>{row.category}:</strong>
+                  </span>
+                  <span>{row.items}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            section.entries.map((entry, eIdx) => (
+              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '4px' : '7px' }}>
+                <div className="cv-preview-entry-top">
+                  <span>
+                    <strong style={{ color: style.accentColor }}>{entry.title}</strong>
+                    {entry.links?.map((link, lIdx) => (
+                      <span key={lIdx}>
+                        {' | '}
+                        <span style={{ color: style.accentColor }}>{link.label}</span>
+                      </span>
+                    ))}
+                  </span>
+                  <span className="cv-right">
+                    {entry.location && entry.subtitle ? entry.location : entry.date}
+                  </span>
+                </div>
+                {entry.subtitle && (
+                  <div className="cv-preview-entry-sub">
+                    <span>{entry.subtitle}</span>
+                    {entry.location && entry.date && <span className="cv-right">{entry.date}</span>}
+                  </div>
+                )}
+                {(entry.bullets.length > 0 || entry.techStack) && (
+                  <ul className="cv-preview-bullets">
+                    {entry.bullets.map((bullet, bIdx) => <li key={bIdx}>{bullet}</li>)}
+                    {entry.techStack && (
+                      <li><strong>Tech Stack:</strong> {entry.techStack}</li>
+                    )}
+                  </ul>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ResumePanel({
   resume,
   resumeName,
@@ -116,17 +253,18 @@ export function ResumePanel({
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState('');
 
-  // LaTeX tailor state (browser-only until Regenerate is clicked)
+  // LaTeX tailor & styling state
   const [texSource, setTexSource] = useState('');
   const [texName, setTexName] = useState('');
   const [texError, setTexError] = useState('');
   const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
   const [customKeyword, setCustomKeyword] = useState('');
-  const [fontSize, setFontSize] = useState<LatexFontSize>('10pt');
+  const [style, setStyle] = useState<ResumeStyle>(DEFAULT_RESUME_STYLE);
   const [tailoring, setTailoring] = useState(false);
+  const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
   const [tailorError, setTailorError] = useState('');
   const [tailored, setTailored] = useState<TailoredLatexResponse | null>(null);
-  const [latexView, setLatexView] = useState<'diff' | 'source'>('diff');
+  const [latexView, setLatexView] = useState<'preview' | 'diff' | 'source'>('preview');
   const [copiedTex, setCopiedTex] = useState(false);
 
   const hydratedRef = useRef(false);
@@ -146,6 +284,8 @@ export function ResumePanel({
       setTexSource(savedTex);
       setTexName(savedTexName || 'resume.tex');
     }
+    const savedStyle = readStorage<Partial<ResumeStyle> | null>(STYLE_KEY, null);
+    if (savedStyle) setStyle({ ...DEFAULT_RESUME_STYLE, ...savedStyle });
     setHistory(readStorage<MatchSnapshot[]>(MATCH_HISTORY_KEY, []));
   }, [resume, onResumeChange]);
 
@@ -165,8 +305,18 @@ export function ResumePanel({
     writeStorage(TEX_NAME_KEY, texName);
   }, [texSource, texName]);
 
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    writeStorage(STYLE_KEY, style);
+  }, [style]);
+
   const effectiveResumeText = texSource ? latexToPlainText(texSource) : resume;
   const canCompare = Boolean(effectiveResumeText.trim() && description.trim());
+
+  // Re-render LaTeX immediately when user tweaks color, font, size, alignment, or spacing
+  const currentLatex = tailored?.mode === 'template' && tailored.resumeData
+    ? renderResumeLatex(tailored.resumeData, style)
+    : (tailored?.latex ?? '');
 
   async function importTexFile(file: File | undefined) {
     if (!file) return;
@@ -265,21 +415,61 @@ export function ResumePanel({
           mode,
           selectedKeywords,
           description,
-          fontSize,
+          fontSize: style.fontSize === '11pt' ? '11pt' : '10pt',
+          style,
         }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(result.error ?? 'Could not regenerate your LaTeX CV.');
+        throw new Error(result.error ?? 'Could not regenerate your CV.');
       }
       const data = await response.json() as Omit<TailoredLatexResponse, 'afterPercent'>;
-      const afterMatch = description.trim() ? compareResume(latexToPlainText(data.latex), description) : null;
+      const plainAfter = data.resumeData ? structuredResumeToPlainText(data.resumeData) : latexToPlainText(data.latex);
+      const afterMatch = description.trim() ? compareResume(plainAfter, description) : null;
       setTailored({ ...data, afterPercent: afterMatch?.percent ?? null });
-      setLatexView(data.diff.length ? 'diff' : 'source');
+      setLatexView(data.resumeData ? 'preview' : (data.diff.length ? 'diff' : 'source'));
     } catch (err) {
-      setTailorError(err instanceof Error ? err.message : 'Could not regenerate your LaTeX CV.');
+      setTailorError(err instanceof Error ? err.message : 'Could not regenerate your CV.');
     } finally {
       setTailoring(false);
+    }
+  }
+
+  async function ensureStructuredData(): Promise<StructuredResume | null> {
+    if (tailored?.resumeData) return tailored.resumeData;
+    if (!tailored) return null;
+    const response = await fetch('/api/resume/latex', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        source: tailored.latex,
+        mode: 'structured',
+        description,
+        style,
+      }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(result.error ?? 'Could not prepare resume for export.');
+    }
+    const { resumeData } = await response.json() as { resumeData: StructuredResume };
+    setTailored((prev) => (prev ? { ...prev, resumeData } : prev));
+    return resumeData;
+  }
+
+  async function exportFile(format: 'pdf' | 'docx') {
+    if (!tailored || exporting) return;
+    setExporting(format);
+    setTailorError('');
+    try {
+      const data = await ensureStructuredData();
+      if (!data) return;
+      if (format === 'pdf') downloadResumePdf(data, style);
+      else downloadResumeDocx(data, style);
+    } catch (err) {
+      setTailorError(err instanceof Error ? err.message : `Could not export ${format.toUpperCase()}.`);
+    } finally {
+      setExporting(null);
     }
   }
 
@@ -390,11 +580,8 @@ export function ResumePanel({
               value={texSource || resume}
               onChange={(event) => {
                 const value = event.target.value;
-                if (texSource) {
-                  setTexSource(value);
-                } else {
-                  onResumeChange(value);
-                }
+                if (texSource) setTexSource(value);
+                else onResumeChange(value);
                 setMatch(null);
                 setReview(null);
                 setTailored(null);
@@ -409,7 +596,7 @@ export function ResumePanel({
             <label htmlFor="job">Job description</label>
             <textarea
               id="job"
-              placeholder="Paste the role, required skills, and nice-to-have sections (stays in your browser unless you run AI Review or LaTeX Tailor)…"
+              placeholder="Paste the role, required skills, and nice-to-have sections (stays in your browser unless you run AI Review or Tailor CV)…"
               maxLength={25_000}
               value={description}
               onChange={(event) => {
@@ -436,7 +623,7 @@ export function ResumePanel({
           </button>
         </div>
         <p className="privacy-hint">
-          Offline comparison runs 100% in your browser. Import your Overleaf <code>.tex</code> file to weave missing keywords into the exact same format, font size, and page layout.
+          Offline comparison runs 100% in your browser. Tailor missing keywords and export matching <strong>PDF</strong>, <strong>DOCX</strong>, <strong>.tex</strong>, or open in <strong>Overleaf</strong>.
         </p>
 
         {reviewError && <p role="alert" className="error">{reviewError}</p>}
@@ -482,24 +669,83 @@ export function ResumePanel({
                 <div className="latex-tailor">
                   <div className="latex-tailor-header">
                     <div>
-                      <h4><FileCode2 size={15} /> Tailor CV in LaTeX (keep same format)</h4>
+                      <h4><FileCode2 size={15} /> Tailor &amp; regenerate CV (PDF, DOCX &amp; LaTeX)</h4>
                       <p className="privacy-hint">
                         {texSource
-                          ? 'Exact format mode: only the body between \\begin{document} and \\end{document} is edited — your preamble, font size, margins, and macros stay 100% locked.'
-                          : 'Clean 1-page ATS template mode. Tip: upload your original .tex file from Overleaf above to keep your exact layout, font size, and spacing.'}
+                          ? 'Exact format mode: only the body between \\begin{document} and \\end{document} is edited — preamble, font size, color & margins stay locked.'
+                          : 'Match your original resume look with the color, font, size, alignment & spacing controls below (changes apply instantly to preview, .tex, PDF & DOCX).'}
                       </p>
                     </div>
-                    {!texSource && (
+                  </div>
+
+                  {!texSource && (
+                    <div className="style-toolbar" aria-label="Resume styling options">
+                      <div className="style-group">
+                        <span className="style-label"><Palette size={13} /> Color</span>
+                        <div className="swatch-row">
+                          {ACCENT_PRESETS.map((preset) => (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              title={preset.label}
+                              aria-label={preset.label}
+                              className={style.accentColor.toUpperCase() === preset.value ? 'color-swatch active' : 'color-swatch'}
+                              style={{ backgroundColor: preset.value }}
+                              onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value }))}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            aria-label="Custom accent color"
+                            className="color-picker"
+                            value={style.accentColor}
+                            onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase() }))}
+                          />
+                        </div>
+                      </div>
                       <label className="font-size-select">
-                        <span>Text size</span>
-                        <select value={fontSize} onChange={(event) => setFontSize(event.target.value as LatexFontSize)}>
-                          <option value="10pt">10pt</option>
-                          <option value="11pt">11pt</option>
-                          <option value="12pt">12pt</option>
+                        <span>Font</span>
+                        <select
+                          value={style.fontFamily}
+                          onChange={(event) => setStyle((prev) => ({ ...prev, fontFamily: event.target.value as ResumeFontFamily }))}
+                        >
+                          <option value="serif">Serif (Classic)</option>
+                          <option value="sans">Sans (Modern)</option>
                         </select>
                       </label>
-                    )}
-                  </div>
+                      <label className="font-size-select">
+                        <span>Size</span>
+                        <select
+                          value={style.fontSize}
+                          onChange={(event) => setStyle((prev) => ({ ...prev, fontSize: event.target.value as ResumeSize }))}
+                        >
+                          <option value="9pt">9pt</option>
+                          <option value="10pt">10pt</option>
+                          <option value="11pt">11pt</option>
+                        </select>
+                      </label>
+                      <label className="font-size-select">
+                        <span>Header</span>
+                        <select
+                          value={style.headerAlign}
+                          onChange={(event) => setStyle((prev) => ({ ...prev, headerAlign: event.target.value as ResumeHeaderAlign }))}
+                        >
+                          <option value="left">Left (2-col)</option>
+                          <option value="center">Centered</option>
+                        </select>
+                      </label>
+                      <label className="font-size-select">
+                        <span>Spacing</span>
+                        <select
+                          value={style.spacing}
+                          onChange={(event) => setStyle((prev) => ({ ...prev, spacing: event.target.value as ResumeSpacing }))}
+                        >
+                          <option value="compact">Compact (1 page)</option>
+                          <option value="normal">Normal</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
 
                   <p className="latex-instruction">Select only skills/keywords you genuinely know:</p>
                   <div className="keyword-picker">
@@ -561,8 +807,8 @@ export function ResumePanel({
                     >
                       <FileCode2 size={16} />
                       {tailoring
-                        ? 'Regenerating LaTeX CV…'
-                        : `Regenerate LaTeX CV (${selectedKeywords.length} selected)`}
+                        ? 'Regenerating CV…'
+                        : `Regenerate CV (${selectedKeywords.length} selected)`}
                     </button>
                   </div>
 
@@ -571,24 +817,38 @@ export function ResumePanel({
                   {tailored && (
                     <div className="latex-result">
                       <div className="latex-result-top">
-                        <div>
-                          <div className="answer-heading">
-                            <FileCode2 size={15} /> Updated LaTeX CV
-                            {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
-                            {match.percent !== null && tailored.afterPercent !== null && (
-                              <span className="mode-pill generated">{match.percent}% → {tailored.afterPercent}% match</span>
-                            )}
-                          </div>
+                        <div className="answer-heading">
+                          <FileCode2 size={15} /> Updated CV
+                          {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
+                          {match.percent !== null && tailored.afterPercent !== null && (
+                            <span className="mode-pill generated">{match.percent}% → {tailored.afterPercent}% match</span>
+                          )}
                         </div>
                         <div className="latex-export-actions">
-                          <button type="button" className="sample inline-btn" onClick={() => copyLatex(tailored.latex)}>
-                            {copiedTex ? <Check size={14} /> : <Copy size={14} />} {copiedTex ? 'Copied' : 'Copy .tex'}
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={!!exporting}
+                            onClick={() => void exportFile('pdf')}
+                          >
+                            <FileText size={14} /> {exporting === 'pdf' ? 'Building PDF…' : 'Download PDF'}
                           </button>
-                          <button type="button" className="sample inline-btn" onClick={() => downloadTex(tailored.latex)}>
-                            <Download size={14} /> Download .tex
+                          <button
+                            type="button"
+                            className="sample inline-btn"
+                            disabled={!!exporting}
+                            onClick={() => void exportFile('docx')}
+                          >
+                            <Download size={14} /> {exporting === 'docx' ? 'Building DOCX…' : 'Download DOCX'}
                           </button>
-                          <button type="button" className="primary" onClick={() => openInOverleaf(tailored.latex)}>
-                            Open in Overleaf <ExternalLink size={14} />
+                          <button type="button" className="sample inline-btn" onClick={() => downloadTex(currentLatex)}>
+                            <FileCode2 size={14} /> .tex
+                          </button>
+                          <button type="button" className="sample inline-btn" onClick={() => copyLatex(currentLatex)}>
+                            {copiedTex ? <Check size={14} /> : <Copy size={14} />} {copiedTex ? 'Copied' : 'Copy'}
+                          </button>
+                          <button type="button" className="sample inline-btn" onClick={() => openInOverleaf(currentLatex)}>
+                            Overleaf <ExternalLink size={14} />
                           </button>
                         </div>
                       </div>
@@ -603,8 +863,17 @@ export function ResumePanel({
                         </ul>
                       )}
 
-                      {tailored.diff.length > 0 && (
-                        <div className="subtabs">
+                      <div className="subtabs">
+                        {tailored.resumeData && (
+                          <button
+                            type="button"
+                            className={latexView === 'preview' ? 'subtab active' : 'subtab'}
+                            onClick={() => setLatexView('preview')}
+                          >
+                            Visual preview
+                          </button>
+                        )}
+                        {tailored.diff.length > 0 && (
                           <button
                             type="button"
                             className={latexView === 'diff' ? 'subtab active' : 'subtab'}
@@ -612,17 +881,19 @@ export function ResumePanel({
                           >
                             Line changes ({changedLines})
                           </button>
-                          <button
-                            type="button"
-                            className={latexView === 'source' ? 'subtab active' : 'subtab'}
-                            onClick={() => setLatexView('source')}
-                          >
-                            Full .tex
-                          </button>
-                        </div>
-                      )}
+                        )}
+                        <button
+                          type="button"
+                          className={latexView === 'source' ? 'subtab active' : 'subtab'}
+                          onClick={() => setLatexView('source')}
+                        >
+                          Full .tex
+                        </button>
+                      </div>
 
-                      {latexView === 'diff' && tailored.diff.length > 0 ? (
+                      {latexView === 'preview' && tailored.resumeData ? (
+                        <ResumeLivePreview data={tailored.resumeData} style={style} />
+                      ) : latexView === 'diff' && tailored.diff.length > 0 ? (
                         <pre className="latex-diff">
                           {tailored.diff.filter((line) => line.type !== 'same').length === 0 ? (
                             <div className="diff-line same">No lines changed.</div>
@@ -636,7 +907,7 @@ export function ResumePanel({
                           )}
                         </pre>
                       ) : (
-                        <pre className="code-block latex-code"><code>{tailored.latex}</code></pre>
+                        <pre className="code-block latex-code"><code>{currentLatex}</code></pre>
                       )}
                     </div>
                   )}

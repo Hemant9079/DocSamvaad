@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  DEFAULT_RESUME_STYLE,
+  escapeLatex,
+  normalizeHexColor,
+  renderResumeLatex,
+  validateStructuredResume,
+} from '../lib/resume-document.ts';
+import type { StructuredResume } from '../lib/resume-document.ts';
+import { buildResumeDocxBytes, buildResumePdfBytes } from '../lib/resume-export.ts';
+
+const SAMPLE_RESUME: StructuredResume = {
+  name: 'Hemant Kumar',
+  contacts: [
+    { label: 'LinkedIn', value: 'LinkedIn.com/in/hemant-prajapat15/', url: 'https://linkedin.com/in/hemant-prajapat15/' },
+    { label: 'Email', value: 'hkumar954995@gmail.com', url: 'mailto:hkumar954995@gmail.com' },
+    { label: 'GitHub', value: 'GitHub.com/Hemant9079', url: 'https://github.com/Hemant9079' },
+    { label: 'Mobile', value: '+91-9079600236' },
+  ],
+  sections: [
+    {
+      kind: 'skills',
+      heading: 'Skills',
+      skills: [
+        { category: 'Languages', items: 'C++, Java, Python & JS' },
+        { category: 'DevOps', items: 'Docker, Jenkins, CI/CD, AWS' },
+      ],
+    },
+    {
+      kind: 'entries',
+      heading: 'Projects',
+      entries: [
+        {
+          title: 'Online-Grocery-Store',
+          date: 'Jan 2026 – Feb 2026',
+          links: [{ label: 'GitHub', url: 'https://github.com/example/store' }],
+          bullets: ['Built full-stack app with React (TypeScript) and Razorpay (100% uptime).'],
+          techStack: 'React, TypeScript, Node.js, Docker',
+        },
+      ],
+    },
+    {
+      kind: 'entries',
+      heading: 'Education',
+      entries: [
+        {
+          title: 'Lovely Professional University',
+          location: 'Phagwara, Punjab',
+          subtitle: 'B.Tech - Computer Science; CGPA: 7.12',
+          date: 'Aug 2023 – Present',
+          bullets: [],
+        },
+      ],
+    },
+  ],
+};
+
+describe('renderResumeLatex', () => {
+  it('renders styled LaTeX with accent color, colorlinks=true, and escaped special chars', () => {
+    const tex = renderResumeLatex(SAMPLE_RESUME, { ...DEFAULT_RESUME_STYLE, accentColor: '#353B7A' });
+    assert.ok(tex.includes('\\definecolor{accent}{HTML}{353B7A}'));
+    assert.ok(tex.includes('colorlinks=true,urlcolor=accent,linkcolor=accent'));
+    assert.ok(tex.includes('Python \\& JS'));
+    assert.ok(tex.includes('100\\% uptime'));
+    assert.ok(tex.includes('\\begin{document}'));
+    assert.ok(tex.includes('\\end{document}'));
+    assert.equal(escapeLatex('A&B_C%'), 'A\\&B\\_C\\%');
+    assert.equal(normalizeHexColor('353b7a'), '#353B7A');
+    assert.equal(normalizeHexColor('invalid'), '#353B7A');
+  });
+
+  it('validates structured resume objects strictly', () => {
+    assert.ok(validateStructuredResume(SAMPLE_RESUME));
+    assert.equal(validateStructuredResume({ name: '', sections: [] }), null);
+  });
+});
+
+describe('buildResumePdfBytes', () => {
+  it('generates a valid PDF 1.4 binary with accent color and EOF marker', () => {
+    const bytes = buildResumePdfBytes(SAMPLE_RESUME, DEFAULT_RESUME_STYLE);
+    const text = new TextDecoder('latin1').decode(bytes);
+    assert.ok(text.startsWith('%PDF-1.4\n'));
+    assert.ok(text.includes('%%EOF'));
+    assert.ok(text.includes('/Subtype /Link'));
+    assert.ok(text.includes('Hemant Kumar'));
+    assert.ok(text.includes('SKILLS'));
+    assert.ok(text.includes('0.21 0.23 0.48 rg')); // #353B7A accent color
+  });
+});
+
+describe('buildResumeDocxBytes', () => {
+  it('generates a valid OOXML ZIP (.docx) containing document.xml and accent styles', () => {
+    const bytes = buildResumeDocxBytes(SAMPLE_RESUME, DEFAULT_RESUME_STYLE);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    assert.equal(view.getUint32(0, true), 0x04034b50); // PK\x03\x04 local header
+    const text = new TextDecoder('utf-8').decode(bytes);
+    assert.ok(text.includes('[Content_Types].xml'));
+    assert.ok(text.includes('_rels/.rels'));
+    assert.ok(text.includes('word/document.xml'));
+    assert.ok(text.includes('353B7A'));
+    assert.ok(text.includes('Python &amp; JS'));
+    assert.ok(text.includes('Georgia'));
+  });
+});

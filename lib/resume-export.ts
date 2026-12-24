@@ -1,0 +1,660 @@
+import { normalizeResumeStyle, numericFontSize } from './resume-document.ts';
+import type { ResumeStyle, StructuredResume } from './resume-document.ts';
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return [r, g, b];
+}
+
+function pdfNum(value: number): string {
+  return value.toFixed(2).replace(/\.00$/, '');
+}
+
+function toPdfAscii(text: string): string {
+  return text
+    .replace(/[–—]/g, '-')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/→/g, '->')
+    .replace(/•/g, '\x95')
+    .replace(/[^\x09\x20-\x7E\x95\xA0-\xFF]/g, ' ');
+}
+
+function pdfEscape(text: string): string {
+  return toPdfAscii(text)
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+/** Approximate glyph width in pt for built-in Times / Helvetica fonts. */
+function measurePdfText(text: string, size: number, bold = false, sans = false): number {
+  let factor = 0;
+  for (const ch of toPdfAscii(text)) {
+    if ('ilIj.,:;|!`\'" '.includes(ch)) factor += sans ? 0.28 : 0.25;
+    else if ('mwMW'.includes(ch)) factor += sans ? 0.86 : 0.82;
+    else if (ch >= 'A' && ch <= 'Z') factor += sans ? 0.68 : 0.66;
+    else if (ch >= '0' && ch <= '9') factor += 0.52;
+    else factor += sans ? 0.52 : 0.46;
+  }
+  return factor * size * (bold ? 1.07 : 1);
+}
+
+function wrapText(text: string, maxWidth: number, size: number, bold = false, sans = false): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i += 1) {
+    const candidate = `${current} ${words[i]}`;
+    if (measurePdfText(candidate, size, bold, sans) <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function normalizeUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) return trimmed;
+  if (/^[\w.+-]+@[\w.-]+\.\w+$/.test(trimmed)) return 'mailto:' + trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}\//i.test(trimmed) || /^linkedin\.com|^github\.com/i.test(trimmed)) {
+    return 'https://' + trimmed;
+  }
+  return undefined;
+}
+
+type PdfLinkAnnot = { x1: number; y1: number; x2: number; y2: number; url: string };
+type PdfPage = { ops: string[]; annots: PdfLinkAnnot[] };
+
+/**
+ * Generates a real, vector PDF 1.4 resume using built-in Base-14 serif/sans fonts,
+ * accent colors, crisp section rules, aligned skills rows, right-aligned dates,
+ * and clickable URI annotations — zero external dependencies.
+ */
+export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<ResumeStyle>): Uint8Array {
+  const style = normalizeResumeStyle(rawStyle);
+  const compact = style.spacing === 'compact';
+  const sans = style.fontFamily === 'sans';
+  const baseSize = numericFontSize(style.fontSize) * (compact ? 0.92 : 0.97);
+  const [ar, ag, ab] = hexToRgb01(style.accentColor);
+  const accentFill = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} rg`;
+  const accentStroke = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} RG`;
+  const bodyFill = '0.12 0.12 0.15 rg';
+
+  const pageW = 612;
+  const pageH = 792;
+  const marginX = compact ? 32 : 42;
+  const marginTop = compact ? 28 : 38;
+  const marginBottom = compact ? 26 : 34;
+  const contentW = pageW - marginX * 2;
+  const lineH = baseSize * (compact ? 1.28 : 1.38);
+
+  const pages: PdfPage[] = [{ ops: [], annots: [] }];
+  let pageIdx = 0;
+  let y = pageH - marginTop;
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < marginBottom) {
+      pages.push({ ops: [], annots: [] });
+      pageIdx += 1;
+      y = pageH - marginTop;
+    }
+  };
+
+  const drawText = (
+    text: string,
+    x: number,
+    yPos: number,
+    size: number,
+    fontKey: 'F1' | 'F2' | 'F3',
+    fill: string,
+  ) => {
+    pages[pageIdx].ops.push(
+      `BT /${fontKey} ${pdfNum(size)} Tf ${fill} 1 0 0 1 ${pdfNum(x)} ${pdfNum(yPos)} Tm (${pdfEscape(text)}) Tj ET`,
+    );
+  };
+
+  const addLink = (x: number, yPos: number, w: number, h: number, url?: string) => {
+    const safe = normalizeUrl(url);
+    if (!safe || w <= 0) return;
+    pages[pageIdx].annots.push({ x1: x, y1: yPos - 2, x2: x + w, y2: yPos + h, url: safe });
+  };
+
+  const drawRule = (yPos: number, width = 0.75) => {
+    pages[pageIdx].ops.push(
+      `q ${accentStroke} ${pdfNum(width)} w ${pdfNum(marginX)} ${pdfNum(yPos)} m ${pdfNum(marginX + contentW)} ${pdfNum(yPos)} l S Q`,
+    );
+  };
+
+  // Header
+  const nameSize = compact ? 22 : 24;
+  const nameW = measurePdfText(data.name, nameSize, false, sans);
+  const nameX = style.headerAlign === 'center' ? (pageW - nameW) / 2 : marginX;
+  y -= nameSize * 0.85;
+  drawText(data.name, nameX, y, nameSize, 'F1', accentFill);
+  y -= compact ? 13 : 16;
+
+  const contactSize = baseSize * 0.92;
+  if (data.contacts.length) {
+    if (style.headerAlign === 'center') {
+      const joined = data.contacts.map((c) => `${c.label}: ${c.value}`).join('  |  ');
+      for (const line of wrapText(joined, contentW, contactSize, false, sans)) {
+        const lw = measurePdfText(line, contactSize, false, sans);
+        drawText(line, (pageW - lw) / 2, y, contactSize, 'F1', bodyFill);
+        y -= contactSize * 1.3;
+      }
+    } else {
+      const left = data.contacts.filter((_, idx) => idx % 2 === 0);
+      const right = data.contacts.filter((_, idx) => idx % 2 === 1);
+      const rows = Math.max(left.length, right.length);
+      for (let i = 0; i < rows; i += 1) {
+        if (left[i]) {
+          const prefix = `${left[i].label}: `;
+          const pw = measurePdfText(prefix, contactSize, true, sans);
+          const vw = measurePdfText(left[i].value, contactSize, false, sans);
+          drawText(prefix, marginX, y, contactSize, 'F2', bodyFill);
+          drawText(left[i].value, marginX + pw, y, contactSize, 'F1', accentFill);
+          addLink(marginX + pw, y, vw, contactSize, left[i].url ?? left[i].value);
+        }
+        if (right[i]) {
+          const prefix = `${right[i].label}: `;
+          const pw = measurePdfText(prefix, contactSize, true, sans);
+          const vw = measurePdfText(right[i].value, contactSize, false, sans);
+          const startX = marginX + contentW - (pw + vw);
+          drawText(prefix, startX, y, contactSize, 'F2', bodyFill);
+          drawText(right[i].value, startX + pw, y, contactSize, 'F1', accentFill);
+          addLink(startX + pw, y, vw, contactSize, right[i].url ?? right[i].value);
+        }
+        y -= contactSize * 1.32;
+      }
+    }
+  }
+
+  const drawSectionHeading = (heading: string) => {
+    y -= compact ? 5 : 9;
+    ensureSpace(24);
+    drawText(heading.toUpperCase(), marginX, y, baseSize * 1.05, 'F2', accentFill);
+    y -= 3.5;
+    drawRule(y, 0.75);
+    y -= compact ? 11 : 13;
+  };
+
+  if (data.summary?.trim()) {
+    drawSectionHeading('Summary');
+    for (const line of wrapText(data.summary.trim(), contentW, baseSize, false, sans)) {
+      ensureSpace(lineH);
+      drawText(line, marginX, y, baseSize, 'F1', bodyFill);
+      y -= lineH;
+    }
+  }
+
+  for (const section of data.sections) {
+    drawSectionHeading(section.heading);
+
+    if (section.kind === 'skills') {
+      const labelColW = contentW * 0.285;
+      const valX = marginX + labelColW;
+      const valW = contentW - labelColW;
+      for (const row of section.skills) {
+        const wrapped = wrapText(row.items, valW, baseSize, false, sans);
+        ensureSpace(Math.max(1, wrapped.length) * lineH);
+        drawText('•', marginX + 2, y, baseSize, 'F2', bodyFill);
+        drawText(`${row.category}:`, marginX + 10, y, baseSize, 'F2', accentFill);
+        wrapped.forEach((line, idx) => {
+          drawText(line, valX, y - idx * lineH, baseSize, 'F1', bodyFill);
+        });
+        y -= Math.max(1, wrapped.length) * lineH;
+      }
+      continue;
+    }
+
+    for (let i = 0; i < section.entries.length; i += 1) {
+      const entry = section.entries[i];
+      ensureSpace(lineH * 2);
+
+      let cursorX = marginX;
+      drawText(entry.title, cursorX, y, baseSize * 1.02, 'F2', accentFill);
+      cursorX += measurePdfText(entry.title, baseSize * 1.02, true, sans);
+
+      if (entry.links?.length) {
+        for (const link of entry.links) {
+          const sep = ' | ';
+          drawText(sep, cursorX, y, baseSize * 0.94, 'F1', bodyFill);
+          cursorX += measurePdfText(sep, baseSize * 0.94, false, sans);
+          drawText(link.label, cursorX, y, baseSize * 0.94, 'F1', accentFill);
+          const lw = measurePdfText(link.label, baseSize * 0.94, false, sans);
+          addLink(cursorX, y, lw, baseSize, link.url);
+          cursorX += lw;
+        }
+      }
+
+      const rightTop = entry.location && entry.subtitle ? entry.location : (entry.date ?? '');
+      if (rightTop) {
+        const rw = measurePdfText(rightTop, baseSize, !entry.location, sans);
+        drawText(rightTop, marginX + contentW - rw, y, baseSize, entry.location ? 'F1' : 'F2', bodyFill);
+      }
+      y -= lineH;
+
+      if (entry.subtitle) {
+        ensureSpace(lineH);
+        drawText(entry.subtitle, marginX, y, baseSize, entry.location ? 'F1' : 'F3', bodyFill);
+        if (entry.location && entry.date) {
+          const dw = measurePdfText(entry.date, baseSize, false, sans);
+          drawText(entry.date, marginX + contentW - dw, y, baseSize, 'F1', bodyFill);
+        }
+        y -= lineH;
+      }
+
+      const bulletX = marginX + 10;
+      const textX = marginX + 19;
+      const textW = contentW - 19;
+      for (const bullet of entry.bullets) {
+        const lines = wrapText(bullet, textW, baseSize, false, sans);
+        ensureSpace(lines.length * lineH);
+        drawText('•', bulletX, y, baseSize, 'F2', bodyFill);
+        lines.forEach((line, idx) => {
+          drawText(line, textX, y - idx * lineH, baseSize, 'F1', bodyFill);
+        });
+        y -= lines.length * lineH;
+      }
+
+      if (entry.techStack?.trim()) {
+        const prefix = 'Tech Stack: ';
+        const full = prefix + entry.techStack.trim();
+        const lines = wrapText(full, textW, baseSize, false, sans);
+        ensureSpace(lines.length * lineH);
+        drawText('•', bulletX, y, baseSize, 'F2', bodyFill);
+        if (lines.length) {
+          const firstAfterPrefix = lines[0].startsWith(prefix) ? lines[0].slice(prefix.length) : lines[0];
+          drawText(prefix, textX, y, baseSize, 'F2', bodyFill);
+          drawText(firstAfterPrefix, textX + measurePdfText(prefix, baseSize, true, sans), y, baseSize, 'F1', bodyFill);
+          for (let li = 1; li < lines.length; li += 1) {
+            drawText(lines[li], textX, y - li * lineH, baseSize, 'F1', bodyFill);
+          }
+        }
+        y -= lines.length * lineH;
+      }
+
+      if (i < section.entries.length - 1) y -= compact ? 3 : 6;
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const objects: string[] = [];
+  const addObj = (body: string) => {
+    objects.push(body);
+    return objects.length;
+  };
+
+  const catalogId = addObj('');
+  const pagesId = addObj('');
+  const f1 = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${sans ? 'Helvetica' : 'Times-Roman'} /Encoding /WinAnsiEncoding >>`);
+  const f2 = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${sans ? 'Helvetica-Bold' : 'Times-Bold'} /Encoding /WinAnsiEncoding >>`);
+  const f3 = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${sans ? 'Helvetica-Oblique' : 'Times-Italic'} /Encoding /WinAnsiEncoding >>`);
+
+  const pageIds: number[] = [];
+  for (const page of pages) {
+    const stream = page.ops.join('\n');
+    const contentId = addObj(`<< /Length ${encoder.encode(stream).length} >>\nstream\n${stream}\nendstream`);
+    const annotIds: number[] = [];
+    for (const annot of page.annots) {
+      const escapedUrl = annot.url.replace(/[()\\]/g, (c) => '\\' + c);
+      annotIds.push(addObj(
+        `<< /Type /Annot /Subtype /Link /Rect [${pdfNum(annot.x1)} ${pdfNum(annot.y1)} ${pdfNum(annot.x2)} ${pdfNum(annot.y2)}] /Border [0 0 0] /A << /S /URI /URI (${escapedUrl}) >> >>`,
+      ));
+    }
+    const annotRef = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
+    const pId = addObj(
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R >> >> /Contents ${contentId} 0 R${annotRef} >>`,
+    );
+    pageIds.push(pId);
+  }
+
+  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+  objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
+
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+  const pushBytes = (bytes: Uint8Array) => {
+    chunks.push(bytes);
+    offset += bytes.length;
+  };
+  const pushText = (txt: string) => pushBytes(encoder.encode(txt));
+
+  // Binary comment line in PDF 1.4 header
+  pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+  const offsets: number[] = [0];
+  for (let i = 0; i < objects.length; i += 1) {
+    offsets.push(offset);
+    pushText(`${i + 1} 0 obj\n${objects[i]}\nendobj\n`);
+  }
+
+  const xrefOffset = offset;
+  pushText(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`);
+  for (let i = 1; i <= objects.length; i += 1) {
+    pushText(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushText(`trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+  const total = chunks.reduce((sum, c) => sum + c.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+// Zero-dependency genuine OOXML (.docx) generator using STORE ZIP + CRC-32
+
+function xmlEscape(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZip(entries: { name: string; data: Uint8Array }[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const centralDir: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const data = entry.data;
+    const crc = crc32(data);
+
+    const local = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0x5421, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+
+    const central = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0x5421, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+
+    parts.push(local, data);
+    centralDir.push(central);
+    offset += local.length + data.length;
+  }
+
+  const centralSize = centralDir.reduce((sum, c) => sum + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const all = [...parts, ...centralDir, eocd];
+  const total = all.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of all) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  return out;
+}
+
+export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<ResumeStyle>): Uint8Array {
+  const style = normalizeResumeStyle(rawStyle);
+  const accent = style.accentColor.slice(1);
+  const font = style.fontFamily === 'sans' ? 'Calibri' : 'Georgia';
+  const compact = style.spacing === 'compact';
+  const baseHalfPt = Math.round(numericFontSize(style.fontSize) * (compact ? 1.8 : 2));
+  const marginX = compact ? 630 : 840;
+  const marginY = compact ? 520 : 720;
+  const contentW = 12240 - marginX * 2;
+  const bodyColor = '1E1E24';
+
+  const rels: { id: string; url: string }[] = [];
+  const registerLink = (raw?: string): string | null => {
+    const safe = normalizeUrl(raw);
+    if (!safe) return null;
+    const id = `rIdLink${rels.length + 1}`;
+    rels.push({ id, url: safe });
+    return id;
+  };
+
+  const runXml = (
+    text: string,
+    opts?: { size?: number; bold?: boolean; italic?: boolean; color?: string },
+  ) => {
+    const sz = opts?.size ?? baseHalfPt;
+    return `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/>${opts?.bold ? '<w:b/>' : ''}${opts?.italic ? '<w:i/>' : ''}<w:color w:val="${opts?.color ?? bodyColor}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r>`;
+  };
+
+  const linkRunXml = (label: string, url?: string, size = baseHalfPt) => {
+    const relId = registerLink(url);
+    const inner = runXml(label, { size, color: accent });
+    return relId ? `<w:hyperlink r:id="${relId}">${inner}</w:hyperlink>` : inner;
+  };
+
+  const paraXml = (inner: string, opts?: { align?: 'left' | 'center' | 'right'; before?: number; after?: number; borderBottom?: boolean; tabRight?: boolean; indentLeft?: number; hanging?: number }) => {
+    const jc = opts?.align ? `<w:jc w:val="${opts.align}"/>` : '';
+    const sp = `<w:spacing w:before="${opts?.before ?? 0}" w:after="${opts?.after ?? (compact ? 25 : 45)}" w:line="${compact ? 235 : 265}" w:lineRule="auto"/>`;
+    const bdr = opts?.borderBottom
+      ? `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="2" w:color="${accent}"/></w:pBdr>`
+      : '';
+    const tabs = opts?.tabRight ? `<w:tabs><w:tab w:val="right" w:pos="${contentW}"/></w:tabs>` : '';
+    const ind = opts?.indentLeft
+      ? `<w:ind w:left="${opts.indentLeft}"${opts.hanging ? ` w:hanging="${opts.hanging}"` : ''}/>`
+      : '';
+    return `<w:p><w:pPr>${jc}${sp}${bdr}${tabs}${ind}</w:pPr>${inner}</w:p>`;
+  };
+
+  const noBorders = '<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>';
+  const noMargins = '<w:tblCellMar><w:top w:w="10" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="10" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>';
+
+  const bodyParts: string[] = [];
+
+  bodyParts.push(paraXml(runXml(data.name, { size: compact ? 44 : 48, color: accent }), {
+    align: style.headerAlign,
+    after: compact ? 40 : 70,
+  }));
+
+  if (data.contacts.length) {
+    if (style.headerAlign === 'center') {
+      const runs = data.contacts.flatMap((c, idx) => [
+        ...(idx > 0 ? [runXml('  |  ', { size: baseHalfPt - 2 })] : []),
+        runXml(`${c.label}: `, { size: baseHalfPt - 2, bold: true }),
+        linkRunXml(c.value, c.url ?? c.value, baseHalfPt - 2),
+      ]).join('');
+      bodyParts.push(paraXml(runs, { align: 'center', after: compact ? 60 : 90 }));
+    } else {
+      const left = data.contacts.filter((_, idx) => idx % 2 === 0);
+      const right = data.contacts.filter((_, idx) => idx % 2 === 1);
+      const rows = Math.max(left.length, right.length);
+      const colW = Math.floor(contentW / 2);
+      const rowXmls: string[] = [];
+      for (let i = 0; i < rows; i += 1) {
+        const lXml = left[i]
+          ? runXml(`${left[i].label}: `, { size: baseHalfPt - 2, bold: true }) + linkRunXml(left[i].value, left[i].url ?? left[i].value, baseHalfPt - 2)
+          : '';
+        const rXml = right[i]
+          ? runXml(`${right[i].label}: `, { size: baseHalfPt - 2, bold: true }) + linkRunXml(right[i].value, right[i].url ?? right[i].value, baseHalfPt - 2)
+          : '';
+        rowXmls.push(`<w:tr><w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/></w:tcPr>${paraXml(lXml, { after: 15 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${contentW - colW}" w:type="dxa"/></w:tcPr>${paraXml(rXml, { align: 'right', after: 15 })}</w:tc></w:tr>`);
+      }
+      bodyParts.push(`<w:tbl><w:tblPr><w:tblW w:w="${contentW}" w:type="dxa"/>${noBorders}${noMargins}</w:tblPr><w:tblGrid><w:gridCol w:w="${colW}"/><w:gridCol w:w="${contentW - colW}"/></w:tblGrid>${rowXmls.join('')}</w:tbl>`);
+    }
+  }
+
+  const addSectionHeading = (heading: string) => {
+    bodyParts.push(paraXml(runXml(heading.toUpperCase(), { size: baseHalfPt + 1, bold: true, color: accent }), {
+      before: compact ? 110 : 170,
+      after: compact ? 45 : 70,
+      borderBottom: true,
+    }));
+  };
+
+  if (data.summary?.trim()) {
+    addSectionHeading('Summary');
+    bodyParts.push(paraXml(runXml(data.summary.trim())));
+  }
+
+  for (const section of data.sections) {
+    addSectionHeading(section.heading);
+    if (section.kind === 'skills') {
+      const col1 = Math.round(contentW * 0.285);
+      const col2 = contentW - col1;
+      const rows = section.skills.map((row) =>
+        `<w:tr><w:tc><w:tcPr><w:tcW w:w="${col1}" w:type="dxa"/></w:tcPr>${paraXml(runXml('• ', { bold: true }) + runXml(`${row.category}:`, { bold: true, color: accent }), { after: compact ? 15 : 25 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${col2}" w:type="dxa"/></w:tcPr>${paraXml(runXml(row.items), { after: compact ? 15 : 25 })}</w:tc></w:tr>`,
+      ).join('');
+      bodyParts.push(`<w:tbl><w:tblPr><w:tblW w:w="${contentW}" w:type="dxa"/>${noBorders}${noMargins}</w:tblPr><w:tblGrid><w:gridCol w:w="${col1}"/><w:gridCol w:w="${col2}"/></w:tblGrid>${rows}</w:tbl>`);
+      continue;
+    }
+
+    for (const entry of section.entries) {
+      const linkXml = (entry.links ?? []).map((l) => runXml(' | ') + linkRunXml(l.label, l.url)).join('');
+      const rightTop = entry.location && entry.subtitle ? entry.location : (entry.date ?? '');
+      const titleLine = runXml(entry.title, { bold: true, color: accent })
+        + linkXml
+        + (rightTop ? `<w:r><w:tab/></w:r>${runXml(rightTop, { bold: !entry.location })}` : '');
+      bodyParts.push(paraXml(titleLine, { tabRight: true, before: compact ? 45 : 75, after: 10 }));
+
+      if (entry.subtitle) {
+        const subLine = runXml(entry.subtitle, { italic: !entry.location })
+          + (entry.location && entry.date ? `<w:r><w:tab/></w:r>${runXml(entry.date)}` : '');
+        bodyParts.push(paraXml(subLine, { tabRight: Boolean(entry.location && entry.date), after: 15 }));
+      }
+
+      for (const bullet of entry.bullets) {
+        bodyParts.push(paraXml(runXml(`• ${bullet}`), { indentLeft: 260, hanging: 140, after: compact ? 15 : 30 }));
+      }
+
+      if (entry.techStack?.trim()) {
+        bodyParts.push(paraXml(
+          runXml('• Tech Stack: ', { bold: true }) + runXml(entry.techStack.trim()),
+          { indentLeft: 260, hanging: 140, after: compact ? 25 : 45 },
+        ));
+      }
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${rels.map((r) => `  <Relationship Id="${r.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEscape(r.url)}" TargetMode="External"/>`).join('\n')}
+</Relationships>`;
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    ${bodyParts.join('\n    ')}
+    <w:sectPr>
+      <w:pgSz w:w="12240" w:h="15840"/>
+      <w:pgMar w:top="${marginY}" w:right="${marginX}" w:bottom="${marginY}" w:left="${marginX}" w:header="360" w:footer="360" w:gutter="0"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`;
+
+  return buildZip([
+    { name: '[Content_Types].xml', data: encoder.encode(contentTypes) },
+    { name: '_rels/.rels', data: encoder.encode(rootRels) },
+    { name: 'word/_rels/document.xml.rels', data: encoder.encode(docRels) },
+    { name: 'word/document.xml', data: encoder.encode(documentXml) },
+  ]);
+}
+
+function triggerDownload(bytes: Uint8Array, mime: string, filename: string) {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+export function downloadResumePdf(data: StructuredResume, style: ResumeStyle, filename = 'tailored-resume.pdf') {
+  triggerDownload(buildResumePdfBytes(data, style), 'application/pdf', filename);
+}
+
+export function downloadResumeDocx(data: StructuredResume, style: ResumeStyle, filename = 'tailored-resume.docx') {
+  triggerDownload(
+    buildResumeDocxBytes(data, style),
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    filename,
+  );
+}
