@@ -7,6 +7,7 @@ import type { SavedTurn } from '@/lib/study';
 import { documentSources, workspaceFor } from '@/lib/workspace-db';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 function selectedWorkspace(request: NextRequest) {
   const workspace = request.nextUrl.searchParams.get('workspace');
