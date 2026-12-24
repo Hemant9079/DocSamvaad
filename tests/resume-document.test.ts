@@ -61,14 +61,14 @@ describe('renderResumeLatex', () => {
   it('renders styled LaTeX with accent color, colorlinks=true, and escaped special chars', () => {
     const tex = renderResumeLatex(SAMPLE_RESUME, { ...DEFAULT_RESUME_STYLE, accentColor: '#353B7A' });
     assert.ok(tex.includes('\\definecolor{accent}{HTML}{353B7A}'));
-    assert.ok(tex.includes('colorlinks=true,urlcolor=accent,linkcolor=accent'));
+    assert.ok(tex.includes('colorlinks=true,urlcolor=linkcolor,linkcolor=linkcolor'));
     assert.ok(tex.includes('Python \\& JS'));
     assert.ok(tex.includes('100\\% uptime'));
     assert.ok(tex.includes('\\begin{document}'));
     assert.ok(tex.includes('\\end{document}'));
     assert.equal(escapeLatex('A&B_C%'), 'A\\&B\\_C\\%');
     assert.equal(normalizeHexColor('353b7a'), '#353B7A');
-    assert.equal(normalizeHexColor('invalid'), '#353B7A');
+    assert.equal(normalizeHexColor('invalid'), '#483A92');
   });
 
   it('validates structured resume objects strictly and tolerates wrapper/missing kind', () => {
@@ -109,29 +109,32 @@ describe('renderResumeLatex', () => {
   it('uses colored \\hrule section macro instead of titlesec/tabularx entry gaps', () => {
     const tex = renderResumeLatex(SAMPLE_RESUME, DEFAULT_RESUME_STYLE);
     assert.ok(tex.includes('\\newcommand{\\cvsection}[1]'));
-    assert.ok(tex.includes('\\color{accent}\\hrule height 0.65pt'));
+    assert.ok(tex.includes('\\color{accent}\\hrule height 0.6pt'));
+    assert.ok(tex.includes('a4paper'));
     assert.ok(!tex.includes('\\usepackage{titlesec}'));
     assert.ok(!tex.includes('\\begin{tabularx}{\\textwidth}{@{}X r@{}}\\textcolor{accent}{\\textbf{'));
   });
 });
 
 describe('buildResumePdfBytes', () => {
-  it('generates a valid PDF 1.4 binary with accent color and EOF marker', () => {
+  it('generates a valid A4 PDF 1.4 binary with GeneralCV accent/link colors and WinAnsi bullets', () => {
     const bytes = buildResumePdfBytes(SAMPLE_RESUME, DEFAULT_RESUME_STYLE);
     const text = new TextDecoder('latin1').decode(bytes);
     assert.ok(text.startsWith('%PDF-1.4\n'));
     assert.ok(text.includes('%%EOF'));
+    assert.ok(text.includes('/MediaBox [0 0 595.28 841.89]')); // exact A4
     assert.ok(text.includes('/Subtype /Link'));
     assert.ok(text.includes('Hemant Kumar'));
     assert.ok(text.includes('SKILLS'));
     assert.ok(text.includes('(\\225)')); // WinAnsi bullet octal escape (no UTF-8 mojibake)
     assert.ok(!text.includes('\xC2\x95'));
-    assert.ok(text.includes('0.21 0.23 0.48 rg')); // #353B7A accent color
+    assert.ok(text.includes('0.28 0.23 0.57 rg')); // #483A92 accent color
+    assert.ok(text.includes('0.18 0.19 0.57 rg')); // #2E3092 link color
   });
 });
 
 describe('buildResumeDocxBytes', () => {
-  it('generates a valid OOXML ZIP (.docx) containing document.xml and accent styles', () => {
+  it('generates a valid A4 OOXML ZIP (.docx) containing document.xml and accent styles', () => {
     const bytes = buildResumeDocxBytes(SAMPLE_RESUME, DEFAULT_RESUME_STYLE);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     assert.equal(view.getUint32(0, true), 0x04034b50); // PK\x03\x04 local header
@@ -139,7 +142,9 @@ describe('buildResumeDocxBytes', () => {
     assert.ok(text.includes('[Content_Types].xml'));
     assert.ok(text.includes('_rels/.rels'));
     assert.ok(text.includes('word/document.xml'));
-    assert.ok(text.includes('353B7A'));
+    assert.ok(text.includes('483A92'));
+    assert.ok(text.includes('2E3092'));
+    assert.ok(text.includes('11906')); // A4 width in twips
     assert.ok(text.includes('Python &amp; JS'));
     assert.ok(text.includes('Georgia'));
   });

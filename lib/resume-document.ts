@@ -2,24 +2,34 @@ export type ResumeFontFamily = 'serif' | 'sans';
 export type ResumeHeaderAlign = 'left' | 'center';
 export type ResumeSpacing = 'compact' | 'normal';
 export type ResumeSize = '9pt' | '10pt' | '11pt';
+export type ResumePageSize = 'a4' | 'letter';
 
 export type ResumeStyle = {
-  accentColor: string; // #RRGGBB
+  accentColor: string; // #RRGGBB (name, headings, rules, skill labels, titles)
+  linkColor?: string; // #RRGGBB (hyperlinks — defaults to accentColor if unset)
   fontFamily: ResumeFontFamily;
   fontSize: ResumeSize;
   headerAlign: ResumeHeaderAlign;
   spacing: ResumeSpacing;
+  pageSize?: ResumePageSize;
+  marginX?: number; // pt
+  marginTop?: number; // pt
 };
 
 export const DEFAULT_RESUME_STYLE: ResumeStyle = {
-  accentColor: '#353B7A',
+  accentColor: '#483A92',
+  linkColor: '#2E3092',
   fontFamily: 'serif',
   fontSize: '10pt',
   headerAlign: 'left',
-  spacing: 'compact',
+  spacing: 'normal',
+  pageSize: 'a4',
+  marginX: 43.2,
+  marginTop: 28.2,
 };
 
 export const ACCENT_PRESETS = [
+  { label: 'Indigo (CV)', value: '#483A92' },
   { label: 'Slate Navy', value: '#353B7A' },
   { label: 'Classic Black', value: '#111827' },
   { label: 'Deep Blue', value: '#1E3A8A' },
@@ -64,7 +74,7 @@ export type StructuredResume = {
   sections: ResumeSection[];
 };
 
-export function normalizeHexColor(value: unknown, fallback = '#353B7A'): string {
+export function normalizeHexColor(value: unknown, fallback = '#483A92'): string {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
   if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
@@ -73,12 +83,25 @@ export function normalizeHexColor(value: unknown, fallback = '#353B7A'): string 
 }
 
 export function normalizeResumeStyle(input?: Partial<ResumeStyle> | null): ResumeStyle {
+  const accentColor = normalizeHexColor(input?.accentColor, DEFAULT_RESUME_STYLE.accentColor);
+  const linkColor = input?.linkColor ? normalizeHexColor(input.linkColor, accentColor) : accentColor;
+  const marginX = typeof input?.marginX === 'number' && Number.isFinite(input.marginX)
+    ? Math.max(24, Math.min(60, input.marginX))
+    : DEFAULT_RESUME_STYLE.marginX;
+  const marginTop = typeof input?.marginTop === 'number' && Number.isFinite(input.marginTop)
+    ? Math.max(20, Math.min(54, input.marginTop))
+    : DEFAULT_RESUME_STYLE.marginTop;
+
   return {
-    accentColor: normalizeHexColor(input?.accentColor, DEFAULT_RESUME_STYLE.accentColor),
+    accentColor,
+    linkColor,
     fontFamily: input?.fontFamily === 'sans' ? 'sans' : 'serif',
     fontSize: input?.fontSize === '9pt' || input?.fontSize === '11pt' ? input.fontSize : '10pt',
     headerAlign: input?.headerAlign === 'center' ? 'center' : 'left',
-    spacing: input?.spacing === 'normal' ? 'normal' : 'compact',
+    spacing: input?.spacing === 'compact' ? 'compact' : 'normal',
+    pageSize: input?.pageSize === 'letter' ? 'letter' : 'a4',
+    marginX,
+    marginTop,
   };
 }
 
@@ -115,26 +138,21 @@ function renderLatexLink(label: string, url?: string): string {
   if (valid) {
     return `\\href{${valid.replace(/[%#]/g, (ch) => '\\' + ch)}}{${escapeLatex(label)}}`;
   }
-  return `\\textcolor{accent}{${escapeLatex(label)}}`;
+  return `\\textcolor{linkcolor}{${escapeLatex(label)}}`;
 }
 
 export function numericFontSize(size: ResumeSize): number {
   return size === '9pt' ? 9 : size === '11pt' ? 11 : 10;
 }
 
-/**
- * Normalizes entries defensively so Education stays 2 crisp lines (never 3 with CGPA bullet)
- * and inline link words like "Certificate" never drop onto an italic second line.
- */
 export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string): ResumeEntry {
   const isEducation = /education|academic/i.test(sectionHeading) || Boolean(entry.location && entry.subtitle);
-  const isCertOrAchievement = /certif|achieve|award|honor/i.test(sectionHeading);
+  const isCert = /certif/i.test(sectionHeading);
 
   let subtitle = entry.subtitle?.trim() || undefined;
-  let links = entry.links ? [...entry.links] : [];
+  const links = entry.links ? [...entry.links] : [];
   let bullets = [...entry.bullets];
 
-  // If Gemini put "Certificate" / "Live" / "GitHub" into subtitle, promote it to inline links.
   if (subtitle && /^(certificate|credential|verify|github|live|demo)(\s*\|\s*(certificate|credential|verify|github|live|demo))*$/i.test(subtitle)) {
     for (const label of subtitle.split('|').map((s) => s.trim()).filter(Boolean)) {
       if (!links.some((l) => l.label.toLowerCase() === label.toLowerCase())) {
@@ -144,17 +162,14 @@ export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string)
     subtitle = undefined;
   }
 
-  // Collapse Education bullets (e.g. "Computer Science and Engineering; CGPA: 7.10") onto line 2.
   if (isEducation && bullets.length > 0) {
     const joined = bullets.join('; ').trim();
     subtitle = subtitle ? `${subtitle} - ${joined}` : joined;
     bullets = [];
   }
 
-  // Keep Certificates single-line if bullets just repeat the title or are filler.
-  if (isCertOrAchievement && bullets.length === 1 && bullets[0].length < 110 && !entry.techStack) {
-    // Keep genuine achievement metrics/details only when not a certificate section.
-    if (/certif/i.test(sectionHeading)) bullets = [];
+  if (isCert && bullets.length === 1 && bullets[0].length < 110 && !entry.techStack) {
+    bullets = [];
   }
 
   return {
@@ -166,29 +181,31 @@ export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string)
 }
 
 /**
- * Deterministically renders structured resume data into exact, 1-page, compile-safe LaTeX:
- * uniform accent-colored \hrule section lines, tight non-tabularx entry rows,
- * aligned skills table, regular-weight right-aligned dates, and colorlinks=true.
+ * Deterministically renders structured resume data matching GeneralCV.pdf's exact pdfTeX layout:
+ * A4 paper, 0.60in horizontal / 0.39in top margins, #483A92 accent + #2E3092 links,
+ * 24.8pt name, 12pt bold uppercase headings with colored \hrule, 10pt body, 14pt skills rows.
  */
 export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<ResumeStyle>): string {
   const style = normalizeResumeStyle(rawStyle);
   const accentHex = style.accentColor.slice(1);
+  const linkHex = (style.linkColor ?? style.accentColor).slice(1);
   const compact = style.spacing === 'compact';
+  const paper = style.pageSize === 'letter' ? 'letterpaper' : 'a4paper';
+  const marginX = `${(style.marginX ?? 43.2).toFixed(1)}pt`;
+  const marginTop = `${(style.marginTop ?? 28.2).toFixed(1)}pt`;
+  const marginBottom = compact ? '28pt' : '36pt';
   const docSize = style.fontSize === '9pt' ? '10pt' : style.fontSize;
-  const marginX = compact ? '0.46in' : '0.58in';
-  const marginTop = compact ? '0.38in' : '0.5in';
-  const marginBottom = compact ? '0.34in' : '0.46in';
-  const sectionTopSpace = compact ? '6pt' : '10pt';
-  const sectionBottomSpace = compact ? '3pt' : '5pt';
-  const itemSep = compact ? '0.5pt' : '2pt';
-  const entryGap = compact ? '3pt' : '6pt';
+  const sectionTopSpace = compact ? '8pt' : '11.5pt';
+  const sectionBottomSpace = compact ? '3pt' : '4.5pt';
+  const itemSep = compact ? '0.5pt' : '1.5pt';
+  const entryGap = compact ? '3.5pt' : '6pt';
   const bodySizeCmd = style.fontSize === '9pt' ? '\\small' : '';
   const fontPackages = style.fontFamily === 'sans'
     ? '\\usepackage[scaled=0.92]{helvet}\n\\renewcommand{\\familydefault}{\\sfdefault}'
     : '\\usepackage{lmodern}';
 
   const lines: string[] = [
-    `\\documentclass[${docSize},letterpaper]{article}`,
+    `\\documentclass[${docSize},${paper}]{article}`,
     '\\usepackage[T1]{fontenc}',
     '\\usepackage[utf8]{inputenc}',
     fontPackages,
@@ -197,16 +214,17 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
     '\\usepackage{enumitem}',
     '\\usepackage{tabularx}',
     `\\definecolor{accent}{HTML}{${accentHex}}`,
-    '\\definecolor{bodytext}{HTML}{1E1E24}',
-    '\\usepackage[colorlinks=true,urlcolor=accent,linkcolor=accent]{hyperref}',
+    `\\definecolor{linkcolor}{HTML}{${linkHex}}`,
+    '\\definecolor{bodytext}{HTML}{000000}',
+    '\\usepackage[colorlinks=true,urlcolor=linkcolor,linkcolor=linkcolor]{hyperref}',
     '\\pagestyle{empty}',
     '\\setlength{\\parindent}{0pt}',
     '\\setlength{\\parskip}{0pt}',
     '\\setlength{\\tabcolsep}{0pt}',
     '\\newcommand{\\cvsection}[1]{%',
     `  \\par\\vspace{${sectionTopSpace}}%`,
-    '  {\\color{accent}\\textbf{\\MakeUppercase{#1}}}\\par\\vspace{1.5pt}%',
-    '  {\\color{accent}\\hrule height 0.65pt}\\vspace{' + sectionBottomSpace + '}%',
+    '  {\\color{accent}\\fontsize{12}{14}\\selectfont\\textbf{\\MakeUppercase{#1}}}\\par\\vspace{2pt}%',
+    `  {\\color{accent}\\hrule height 0.6pt}\\vspace{${sectionBottomSpace}}%`,
     '}',
     '\\begin{document}',
     '\\color{bodytext}',
@@ -216,17 +234,16 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
   // Header
   if (style.headerAlign === 'center') {
     lines.push('\\begin{center}');
-    lines.push(`{\\color{accent}\\fontsize{25}{29}\\selectfont ${escapeLatex(data.name)}}`);
+    lines.push(`{\\color{accent}\\fontsize{24.8}{29}\\selectfont ${escapeLatex(data.name)}}`);
     if (data.contacts.length) {
       const contactLine = data.contacts
         .map((c) => `${escapeLatex(c.label)}: ${renderLatexLink(c.value, c.url ?? c.value)}`)
         .join(' \\enspace|\\enspace ');
-      lines.push(`\\\\[4pt]{\\small ${contactLine}}`);
+      lines.push(`\\\\[5pt]${contactLine}`);
     }
     lines.push('\\end{center}');
-    lines.push(`\\vspace{${compact ? '-4pt' : '0pt'}}`);
   } else {
-    lines.push(`{\\color{accent}\\fontsize{25}{29}\\selectfont ${escapeLatex(data.name)}}\\par\\vspace{4pt}`);
+    lines.push(`{\\color{accent}\\fontsize{24.8}{29}\\selectfont ${escapeLatex(data.name)}}\\par\\vspace{5pt}`);
     if (data.contacts.length) {
       const leftContacts: ResumeContact[] = [];
       const rightContacts: ResumeContact[] = [];
@@ -235,7 +252,7 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
         else rightContacts.push(contact);
       });
       const rows = Math.max(leftContacts.length, rightContacts.length);
-      lines.push('{\\small\\renewcommand{\\arraystretch}{1.08}%');
+      lines.push('{\\renewcommand{\\arraystretch}{1.12}%');
       lines.push('\\begin{tabularx}{\\textwidth}{@{}X r@{}}');
       for (let i = 0; i < rows; i += 1) {
         const left = leftContacts[i]
@@ -252,14 +269,14 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
 
   if (data.summary?.trim()) {
     lines.push('\\cvsection{Summary}');
-    lines.push(`{\\small ${escapeLatex(data.summary.trim())}}\\par`);
+    lines.push(`${escapeLatex(data.summary.trim())}\\par`);
   }
 
   for (const section of data.sections) {
     lines.push(`\\cvsection{${escapeLatex(section.heading)}}`);
     if (section.kind === 'skills') {
-      lines.push('{\\small\\renewcommand{\\arraystretch}{1.12}%');
-      lines.push('\\begin{tabular}{@{}p{0.255\\textwidth} p{0.735\\textwidth}@{}}');
+      lines.push(`{\\renewcommand{\\arraystretch}{${compact ? '1.08' : '1.18'}}%`);
+      lines.push('\\begin{tabular}{@{}p{0.277\\textwidth} p{0.723\\textwidth}@{}}');
       for (const row of section.skills) {
         lines.push(
           `\\textbullet\\ \\textcolor{accent}{\\textbf{${escapeLatex(row.category)}:}} & ${escapeLatex(row.items)} \\\\`,
@@ -280,37 +297,37 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
       const isEducationEntry = isEducationSection || Boolean(entry.location && entry.subtitle);
 
       if (isEducationEntry) {
-        lines.push(`\\noindent\\textcolor{accent}{${escapeLatex(entry.title)}}${linkSuffix}\\hfill ${escapeLatex(entry.location ?? '')}\\par`);
+        lines.push(`\\noindent\\textcolor{accent}{\\textbf{${escapeLatex(entry.title)}}}${linkSuffix}\\hfill ${escapeLatex(entry.location ?? '')}\\par`);
         if (entry.subtitle || entry.date) {
-          lines.push(`{\\small ${escapeLatex(entry.subtitle ?? '')}\\hfill ${escapeLatex(entry.date ?? '')}}\\par`);
+          lines.push(`\\noindent ${escapeLatex(entry.subtitle ?? '')}\\hfill ${escapeLatex(entry.date ?? '')}\\par`);
         }
       } else {
-        const titlePart = `\\textcolor{accent}{${escapeLatex(entry.title)}}${linkSuffix}`;
+        const titlePart = `\\textcolor{accent}{\\textbf{${escapeLatex(entry.title)}}}${linkSuffix}`;
         const datePart = entry.date ? escapeLatex(entry.date) : '';
         if (entry.subtitle && !entry.bullets.length && !entry.techStack) {
           lines.push(`\\noindent ${titlePart} -- ${escapeLatex(entry.subtitle)}\\hfill ${datePart}\\par`);
         } else {
           lines.push(`\\noindent ${titlePart}\\hfill ${datePart}\\par`);
           if (entry.subtitle) {
-            lines.push(`{\\small\\textit{${escapeLatex(entry.subtitle)}}}\\par`);
+            lines.push(`\\textit{${escapeLatex(entry.subtitle)}}\\par`);
           }
         }
       }
 
       if (entry.bullets.length || entry.techStack?.trim()) {
-        lines.push(`\\begin{itemize}[leftmargin=1.35em,itemsep=${itemSep},topsep=1.5pt,parsep=0pt,partopsep=0pt]`);
+        lines.push(`\\begin{itemize}[leftmargin=1.35em,itemsep=${itemSep},topsep=2pt,parsep=0pt,partopsep=0pt]`);
         for (const bullet of entry.bullets) {
-          lines.push(`  \\item {\\small ${escapeLatex(bullet)}}`);
+          lines.push(`  \\item ${escapeLatex(bullet)}`);
         }
         if (entry.techStack?.trim()) {
-          lines.push(`  \\item {\\small \\textbf{Tech Stack:} ${escapeLatex(entry.techStack.trim())}}`);
+          lines.push(`  \\item \\textbf{Tech Stack:} ${escapeLatex(entry.techStack.trim())}`);
         }
         lines.push('\\end{itemize}');
       }
 
       if (idx < normalizedEntries.length - 1) {
         const hasBody = entry.bullets.length > 0 || Boolean(entry.techStack?.trim()) || isEducationEntry;
-        lines.push(`\\vspace{${hasBody ? entryGap : compact ? '1.5pt' : '3pt'}}`);
+        lines.push(`\\vspace{${hasBody ? entryGap : compact ? '1.5pt' : '2.5pt'}}`);
       }
     }
   }

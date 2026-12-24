@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server';
 import { database } from '@/lib/db';
 import { extractStructuredResume, tailorLatexResume } from '@/lib/gemini';
 import { buildLineDiff, isLatexFontSize, latexToPlainText } from '@/lib/latex';
+import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
 import { enforceRateLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle } from '@/lib/resume-document';
@@ -52,14 +53,15 @@ export function POST(request: NextRequest) {
 
     const style = normalizeResumeStyle(payload?.style);
     const description = typeof payload?.description === 'string' ? payload.description.slice(0, 8_000) : '';
+    const metrics = pdfBytes ? await extractPdfMetrics(pdfBytes) : undefined;
 
     if (payload?.mode === 'structured') {
       try {
         const plain = source.includes('\\begin{document}') ? latexToPlainText(source) : source;
-        const { resumeData, detectedStyle } = await extractStructuredResume(plain, [], description, pdfBytes);
+        const { resumeData } = await extractStructuredResume(plain, [], description, pdfBytes, metrics?.links ?? []);
         return Response.json({
           resumeData,
-          ...(pdfBytes && detectedStyle ? { style: normalizeResumeStyle(detectedStyle) } : {}),
+          ...(metrics ? { style: metrics.style } : {}),
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Could not convert resume for PDF/DOCX export.';
@@ -92,6 +94,8 @@ export function POST(request: NextRequest) {
         fontSize,
         style,
         pdfBytes: mode === 'template' ? pdfBytes : undefined,
+        pdfLinks: mode === 'template' ? metrics?.links : undefined,
+        measuredStyle: mode === 'template' ? metrics?.style : undefined,
       });
       const diff = mode === 'preserve' ? buildLineDiff(source, result.latex) : [];
       return Response.json({ ...result, diff });

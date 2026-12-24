@@ -99,6 +99,7 @@ function openInOverleaf(latex: string) {
 
 function ResumeLivePreview({ data, style }: { data: StructuredResume; style: ResumeStyle }) {
   const compact = style.spacing === 'compact';
+  const linkColor = style.linkColor ?? style.accentColor;
   const fontStack = style.fontFamily === 'sans'
     ? 'Inter, "Segoe UI", Arial, sans-serif'
     : 'Georgia, "Times New Roman", serif';
@@ -111,9 +112,9 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
       className="cv-preview-sheet"
       style={{
         fontFamily: fontStack,
-        fontSize: style.fontSize === '9pt' ? '10.5px' : style.fontSize === '11pt' ? '12.5px' : '11.5px',
-        padding: compact ? '20px 24px' : '28px 32px',
-        lineHeight: compact ? 1.28 : 1.4,
+        fontSize: style.fontSize === '9pt' ? '11.5px' : style.fontSize === '11pt' ? '13.5px' : '12.5px',
+        padding: compact ? '26px 38px' : '36px 52px',
+        lineHeight: compact ? 1.24 : 1.38,
       }}
     >
       <div
@@ -121,7 +122,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
         style={{
           color: style.accentColor,
           textAlign: style.headerAlign,
-          fontSize: compact ? '24px' : '27px',
+          fontSize: compact ? '26px' : '30px',
         }}
       >
         {data.name}
@@ -132,8 +133,8 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
           {data.contacts.map((c, idx) => (
             <span key={idx}>
               {idx > 0 && ' | '}
-              <strong>{c.label}:</strong>{' '}
-              <span style={{ color: style.accentColor }}>{c.value}</span>
+              {c.label}:{' '}
+              <span style={{ color: linkColor }}>{c.value}</span>
             </span>
           ))}
         </div>
@@ -144,16 +145,16 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
               <span>
                 {leftContacts[i] && (
                   <>
-                    <strong>{leftContacts[i].label}:</strong>{' '}
-                    <span style={{ color: style.accentColor }}>{leftContacts[i].value}</span>
+                    {leftContacts[i].label}:{' '}
+                    <span style={{ color: linkColor }}>{leftContacts[i].value}</span>
                   </>
                 )}
               </span>
               <span className="cv-right">
                 {rightContacts[i] && (
                   <>
-                    <strong>{rightContacts[i].label}:</strong>{' '}
-                    <span style={{ color: style.accentColor }}>{rightContacts[i].value}</span>
+                    {rightContacts[i].label}:{' '}
+                    <span style={{ color: linkColor }}>{rightContacts[i].value}</span>
                   </>
                 )}
               </span>
@@ -163,7 +164,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
       )}
 
       {data.summary && (
-        <div className="cv-preview-section" style={{ marginTop: compact ? '8px' : '12px' }}>
+        <div className="cv-preview-section" style={{ marginTop: compact ? '10px' : '14px' }}>
           <div className="cv-preview-heading" style={{ color: style.accentColor, borderColor: style.accentColor }}>
             Summary
           </div>
@@ -172,7 +173,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
       )}
 
       {data.sections.map((section, sIdx) => (
-        <div key={sIdx} className="cv-preview-section" style={{ marginTop: compact ? '8px' : '12px' }}>
+        <div key={sIdx} className="cv-preview-section" style={{ marginTop: compact ? '10px' : '14px' }}>
           <div className="cv-preview-heading" style={{ color: style.accentColor, borderColor: style.accentColor }}>
             {section.heading}
           </div>
@@ -191,14 +192,14 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
             section.entries.map((rawEntry, eIdx) => {
               const entry = normalizeEntryLayout(rawEntry, section.heading);
               return (
-              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '3px' : '6px' }}>
+              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '3px' : '7px' }}>
                 <div className="cv-preview-entry-top">
                   <span>
-                    <span style={{ color: style.accentColor }}>{entry.title}</span>
+                    <strong style={{ color: style.accentColor }}>{entry.title}</strong>
                     {entry.links?.map((link, lIdx) => (
                       <span key={lIdx}>
                         {' | '}
-                        <span style={{ color: style.accentColor }}>{link.label}</span>
+                        <span style={{ color: linkColor }}>{link.label}</span>
                       </span>
                     ))}
                   </span>
@@ -709,7 +710,7 @@ export function ResumePanel({
                               aria-label={preset.label}
                               className={style.accentColor.toUpperCase() === preset.value ? 'color-swatch active' : 'color-swatch'}
                               style={{ backgroundColor: preset.value }}
-                              onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value }))}
+                              onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value, linkColor: preset.value === '#483A92' ? '#2E3092' : preset.value }))}
                             />
                           ))}
                           <input
@@ -717,7 +718,7 @@ export function ResumePanel({
                             aria-label="Custom accent color"
                             className="color-picker"
                             value={style.accentColor}
-                            onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase() }))}
+                            onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase(), linkColor: event.target.value.toUpperCase() }))}
                           />
                         </div>
                       </div>

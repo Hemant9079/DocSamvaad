@@ -40,10 +40,7 @@ function toWinAnsiBytes(text: string): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-/**
- * Escapes text for a WinAnsi Type1 PDF literal string using pure-ASCII octal escapes
- * for non-ASCII WinAnsi bytes (e.g. \225 for bullet •) so no UTF-8 mojibake (Â•) ever occurs.
- */
+/** Pure-ASCII WinAnsi escaping so bullets (\225) never turn into UTF-8 mojibake (Â•). */
 function pdfEscape(text: string): string {
   const normalized = text.replace(/→/g, '->');
   const bytes = toWinAnsiBytes(normalized);
@@ -107,27 +104,30 @@ type PdfLinkAnnot = { x1: number; y1: number; x2: number; y2: number; url: strin
 type PdfPage = { ops: string[]; annots: PdfLinkAnnot[] };
 
 /**
- * Generates a real, vector PDF 1.4 resume using built-in Base-14 serif/sans fonts,
- * accent colors, crisp section rules, aligned skills rows, right-aligned dates,
- * and clickable URI annotations — zero external dependencies.
+ * Generates a real vector PDF 1.4 resume matching GeneralCV.pdf's exact A4 metrics:
+ * A4 (595.28 x 841.89 pt), 43.2pt side margins, 28.2pt top margin,
+ * #483A92 accent + #2E3092 links, 24.8pt name, 11.96pt section headings, 9.96pt body.
  */
 export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<ResumeStyle>): Uint8Array {
   const style = normalizeResumeStyle(rawStyle);
   const compact = style.spacing === 'compact';
   const sans = style.fontFamily === 'sans';
-  const baseSize = numericFontSize(style.fontSize) * (compact ? 0.92 : 0.97);
+  const baseSize = numericFontSize(style.fontSize) * (compact ? 0.94 : 0.996);
   const [ar, ag, ab] = hexToRgb01(style.accentColor);
+  const [lr, lg, lb] = hexToRgb01(style.linkColor ?? style.accentColor);
   const accentFill = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} rg`;
+  const linkFill = `${pdfNum(lr)} ${pdfNum(lg)} ${pdfNum(lb)} rg`;
   const accentStroke = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} RG`;
-  const bodyFill = '0.12 0.12 0.15 rg';
+  const bodyFill = '0 0 0 rg';
 
-  const pageW = 612;
-  const pageH = 792;
-  const marginX = compact ? 32 : 42;
-  const marginTop = compact ? 28 : 38;
-  const marginBottom = compact ? 26 : 34;
+  const pageW = style.pageSize === 'letter' ? 612 : 595.28;
+  const pageH = style.pageSize === 'letter' ? 792 : 841.89;
+  const marginX = style.marginX ?? 43.2;
+  const marginTop = style.marginTop ?? 28.2;
+  const marginBottom = compact ? 28 : 38;
   const contentW = pageW - marginX * 2;
-  const lineH = baseSize * (compact ? 1.28 : 1.38);
+  const lineH = baseSize * (compact ? 1.22 : 1.32);
+  const skillStep = compact ? baseSize * 1.28 : baseSize * 1.40;
 
   const pages: PdfPage[] = [{ ops: [], annots: [] }];
   let pageIdx = 0;
@@ -160,28 +160,28 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
     pages[pageIdx].annots.push({ x1: x, y1: yPos - 2, x2: x + w, y2: yPos + h, url: safe });
   };
 
-  const drawRule = (yPos: number, width = 0.75) => {
+  const drawRule = (yPos: number, width = 0.65) => {
     pages[pageIdx].ops.push(
       `q ${accentStroke} ${pdfNum(width)} w ${pdfNum(marginX)} ${pdfNum(yPos)} m ${pdfNum(marginX + contentW)} ${pdfNum(yPos)} l S Q`,
     );
   };
 
-  // Header
-  const nameSize = compact ? 22 : 24;
+  // Header matching GeneralCV.pdf (24.8pt name, 10pt regular two-column contacts)
+  const nameSize = 24.8;
   const nameW = measurePdfText(data.name, nameSize, false, sans);
   const nameX = style.headerAlign === 'center' ? (pageW - nameW) / 2 : marginX;
-  y -= nameSize * 0.85;
+  y -= nameSize;
   drawText(data.name, nameX, y, nameSize, 'F1', accentFill);
-  y -= compact ? 13 : 16;
+  y -= compact ? 15 : 18;
 
-  const contactSize = baseSize * 0.92;
+  const contactSize = baseSize;
   if (data.contacts.length) {
     if (style.headerAlign === 'center') {
       const joined = data.contacts.map((c) => `${c.label}: ${c.value}`).join('  |  ');
       for (const line of wrapText(joined, contentW, contactSize, false, sans)) {
         const lw = measurePdfText(line, contactSize, false, sans);
         drawText(line, (pageW - lw) / 2, y, contactSize, 'F1', bodyFill);
-        y -= contactSize * 1.3;
+        y -= contactSize * 1.25;
       }
     } else {
       const left = data.contacts.filter((_, idx) => idx % 2 === 0);
@@ -190,37 +190,39 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
       for (let i = 0; i < rows; i += 1) {
         if (left[i]) {
           const prefix = `${left[i].label}: `;
-          const pw = measurePdfText(prefix, contactSize, true, sans) + 2.5;
+          const pw = measurePdfText(prefix, contactSize, false, sans) + 2;
           const vw = measurePdfText(left[i].value, contactSize, false, sans);
-          drawText(prefix, marginX, y, contactSize, 'F2', bodyFill);
-          drawText(left[i].value, marginX + pw, y, contactSize, 'F1', accentFill);
+          drawText(prefix, marginX, y, contactSize, 'F1', bodyFill);
+          drawText(left[i].value, marginX + pw, y, contactSize, 'F1', linkFill);
           addLink(marginX + pw, y, vw, contactSize, left[i].url ?? left[i].value);
         }
         if (right[i]) {
           const prefix = `${right[i].label}: `;
-          const pw = measurePdfText(prefix, contactSize, true, sans) + 2.5;
+          const pw = measurePdfText(prefix, contactSize, false, sans) + 2;
           const vw = measurePdfText(right[i].value, contactSize, false, sans);
           const startX = marginX + contentW - (pw + vw);
-          drawText(prefix, startX, y, contactSize, 'F2', bodyFill);
-          drawText(right[i].value, startX + pw, y, contactSize, 'F1', accentFill);
+          drawText(prefix, startX, y, contactSize, 'F1', bodyFill);
+          drawText(right[i].value, startX + pw, y, contactSize, 'F1', linkFill);
           addLink(startX + pw, y, vw, contactSize, right[i].url ?? right[i].value);
         }
-        y -= contactSize * 1.32;
+        y -= compact ? 11.5 : 12.6;
       }
     }
   }
 
-  const drawSectionHeading = (heading: string) => {
-    y -= compact ? 4 : 8;
-    ensureSpace(22);
-    drawText(heading.toUpperCase(), marginX, y, baseSize * 1.03, 'F2', accentFill);
-    y -= 3;
-    drawRule(y, 0.7);
-    y -= compact ? 9.5 : 12;
+  const drawSectionHeading = (heading: string, first = false) => {
+    y -= first ? (compact ? 12 : 16) : (compact ? 8 : 11.5);
+    ensureSpace(28);
+    drawText(heading.toUpperCase(), marginX, y, baseSize * 1.2, 'F1', accentFill);
+    y -= 3.5;
+    drawRule(y, 0.65);
+    y -= compact ? 11.5 : 13;
   };
 
+  let isFirstSection = true;
   if (data.summary?.trim()) {
-    drawSectionHeading('Summary');
+    drawSectionHeading('Summary', isFirstSection);
+    isFirstSection = false;
     for (const line of wrapText(data.summary.trim(), contentW, baseSize, false, sans)) {
       ensureSpace(lineH);
       drawText(line, marginX, y, baseSize, 'F1', bodyFill);
@@ -229,47 +231,51 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   }
 
   for (const section of data.sections) {
-    drawSectionHeading(section.heading);
+    drawSectionHeading(section.heading, isFirstSection);
+    isFirstSection = false;
 
     if (section.kind === 'skills') {
-      const labelColW = contentW * 0.255;
+      const labelColW = contentW * 0.277;
       const valX = marginX + labelColW;
       const valW = contentW - labelColW;
       for (const row of section.skills) {
         const wrapped = wrapText(row.items, valW, baseSize, false, sans);
-        ensureSpace(Math.max(1, wrapped.length) * lineH);
-        drawText('•', marginX + 2, y, baseSize, 'F1', bodyFill);
+        ensureSpace(Math.max(1, wrapped.length) * skillStep);
+        drawText('•', marginX, y, baseSize, 'F1', bodyFill);
         drawText(`${row.category}:`, marginX + 10, y, baseSize, 'F2', accentFill);
         wrapped.forEach((line, idx) => {
           drawText(line, valX, y - idx * lineH, baseSize, 'F1', bodyFill);
         });
-        y -= Math.max(1, wrapped.length) * lineH;
+        y -= wrapped.length === 1 ? skillStep : wrapped.length * lineH + 2;
       }
       continue;
     }
 
+    const isEducationSection = /education|academic/i.test(section.heading);
     const normalizedEntries = section.entries.map((raw) => normalizeEntryLayout(raw, section.heading));
+
     for (let i = 0; i < normalizedEntries.length; i += 1) {
       const entry = normalizedEntries[i];
-      ensureSpace(lineH * 1.5);
+      const isEducationEntry = isEducationSection || Boolean(entry.location && entry.subtitle);
+      ensureSpace(lineH * 1.6);
 
       let cursorX = marginX;
-      drawText(entry.title, cursorX, y, baseSize * 1.02, 'F1', accentFill);
-      cursorX += measurePdfText(entry.title, baseSize * 1.02, false, sans);
+      drawText(entry.title, cursorX, y, baseSize, isEducationEntry ? 'F2' : 'F2', accentFill);
+      cursorX += measurePdfText(entry.title, baseSize, true, sans);
 
       if (entry.links?.length) {
         for (const link of entry.links) {
           const sep = ' | ';
-          drawText(sep, cursorX, y, baseSize * 0.94, 'F1', bodyFill);
-          cursorX += measurePdfText(sep, baseSize * 0.94, false, sans);
-          drawText(link.label, cursorX, y, baseSize * 0.94, 'F1', accentFill);
-          const lw = measurePdfText(link.label, baseSize * 0.94, false, sans);
+          drawText(sep, cursorX, y, baseSize, 'F1', bodyFill);
+          cursorX += measurePdfText(sep, baseSize, false, sans);
+          drawText(link.label, cursorX, y, baseSize, 'F1', linkFill);
+          const lw = measurePdfText(link.label, baseSize, false, sans);
           addLink(cursorX, y, lw, baseSize, link.url);
           cursorX += lw;
         }
       }
 
-      const rightTop = entry.location && entry.subtitle ? entry.location : (entry.date ?? '');
+      const rightTop = isEducationEntry ? (entry.location ?? '') : (entry.date ?? '');
       if (rightTop) {
         const rw = measurePdfText(rightTop, baseSize, false, sans);
         drawText(rightTop, marginX + contentW - rw, y, baseSize, 'F1', bodyFill);
@@ -278,8 +284,8 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
 
       if (entry.subtitle) {
         ensureSpace(lineH);
-        drawText(entry.subtitle, marginX, y, baseSize, entry.location ? 'F1' : 'F3', bodyFill);
-        if (entry.location && entry.date) {
+        drawText(entry.subtitle, marginX, y, baseSize, isEducationEntry ? 'F1' : 'F3', bodyFill);
+        if (isEducationEntry && entry.date) {
           const dw = measurePdfText(entry.date, baseSize, false, sans);
           drawText(entry.date, marginX + contentW - dw, y, baseSize, 'F1', bodyFill);
         }
@@ -287,16 +293,16 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
       }
 
       const bulletX = marginX + 10;
-      const textX = marginX + 19;
-      const textW = contentW - 19;
+      const textX = marginX + 20;
+      const textW = contentW - 20;
       for (const bullet of entry.bullets) {
         const lines = wrapText(bullet, textW, baseSize, false, sans);
         ensureSpace(lines.length * lineH);
-        drawText('•', bulletX, y, baseSize, 'F2', bodyFill);
+        drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
         lines.forEach((line, idx) => {
           drawText(line, textX, y - idx * lineH, baseSize, 'F1', bodyFill);
         });
-        y -= lines.length * lineH;
+        y -= lines.length * lineH + (compact ? 0.5 : 1.5);
       }
 
       if (entry.techStack?.trim()) {
@@ -304,7 +310,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
         const full = prefix + entry.techStack.trim();
         const lines = wrapText(full, textW, baseSize, false, sans);
         ensureSpace(lines.length * lineH);
-        drawText('•', bulletX, y, baseSize, 'F2', bodyFill);
+        drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
         if (lines.length) {
           const firstAfterPrefix = lines[0].startsWith(prefix) ? lines[0].slice(prefix.length) : lines[0];
           drawText(prefix, textX, y, baseSize, 'F2', bodyFill);
@@ -313,10 +319,13 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
             drawText(lines[li], textX, y - li * lineH, baseSize, 'F1', bodyFill);
           }
         }
-        y -= lines.length * lineH;
+        y -= lines.length * lineH + (compact ? 0.5 : 1.5);
       }
 
-      if (i < normalizedEntries.length - 1) y -= (entry.bullets.length || entry.techStack ? (compact ? 2.5 : 5) : (compact ? 1 : 3));
+      if (i < normalizedEntries.length - 1) {
+        const hasBody = entry.bullets.length > 0 || Boolean(entry.techStack?.trim());
+        y -= hasBody ? (compact ? 4 : 7) : isEducationEntry ? (compact ? 3 : 4.5) : (compact ? 1 : 2.2);
+      }
     }
   }
 
@@ -346,7 +355,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
     }
     const annotRef = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
     const pId = addObj(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R >> >> /Contents ${contentId} 0 R${annotRef} >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pdfNum(pageW)} ${pdfNum(pageH)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R >> >> /Contents ${contentId} 0 R${annotRef} >>`,
     );
     pageIds.push(pId);
   }
@@ -362,7 +371,6 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   };
   const pushText = (txt: string) => pushBytes(encoder.encode(txt));
 
-  // Binary comment line in PDF 1.4 header
   pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
   const offsets: number[] = [0];
   for (let i = 0; i < objects.length; i += 1) {
@@ -496,13 +504,17 @@ function buildZip(entries: { name: string; data: Uint8Array }[]): Uint8Array {
 export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<ResumeStyle>): Uint8Array {
   const style = normalizeResumeStyle(rawStyle);
   const accent = style.accentColor.slice(1);
+  const linkHex = (style.linkColor ?? style.accentColor).slice(1);
   const font = style.fontFamily === 'sans' ? 'Calibri' : 'Georgia';
   const compact = style.spacing === 'compact';
-  const baseHalfPt = Math.round(numericFontSize(style.fontSize) * (compact ? 1.8 : 2));
-  const marginX = compact ? 630 : 840;
-  const marginY = compact ? 520 : 720;
-  const contentW = 12240 - marginX * 2;
-  const bodyColor = '1E1E24';
+  const isA4 = style.pageSize !== 'letter';
+  const pgW = isA4 ? 11906 : 12240;
+  const pgH = isA4 ? 16838 : 15840;
+  const baseHalfPt = Math.round(numericFontSize(style.fontSize) * (compact ? 1.9 : 2));
+  const marginX = Math.round((style.marginX ?? 43.2) * 20);
+  const marginY = Math.round((style.marginTop ?? 28.2) * 20);
+  const contentW = pgW - marginX * 2;
+  const bodyColor = '000000';
 
   const rels: { id: string; url: string }[] = [];
   const registerLink = (raw?: string): string | null => {
@@ -523,13 +535,13 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
 
   const linkRunXml = (label: string, url?: string, size = baseHalfPt) => {
     const relId = registerLink(url);
-    const inner = runXml(label, { size, color: accent });
+    const inner = runXml(label, { size, color: linkHex });
     return relId ? `<w:hyperlink r:id="${relId}">${inner}</w:hyperlink>` : inner;
   };
 
   const paraXml = (inner: string, opts?: { align?: 'left' | 'center' | 'right'; before?: number; after?: number; borderBottom?: boolean; tabRight?: boolean; indentLeft?: number; hanging?: number }) => {
     const jc = opts?.align ? `<w:jc w:val="${opts.align}"/>` : '';
-    const sp = `<w:spacing w:before="${opts?.before ?? 0}" w:after="${opts?.after ?? (compact ? 25 : 45)}" w:line="${compact ? 235 : 265}" w:lineRule="auto"/>`;
+    const sp = `<w:spacing w:before="${opts?.before ?? 0}" w:after="${opts?.after ?? (compact ? 25 : 40)}" w:line="${compact ? 245 : 270}" w:lineRule="auto"/>`;
     const bdr = opts?.borderBottom
       ? `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="2" w:color="${accent}"/></w:pBdr>`
       : '';
@@ -545,19 +557,19 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
 
   const bodyParts: string[] = [];
 
-  bodyParts.push(paraXml(runXml(data.name, { size: compact ? 44 : 48, color: accent }), {
+  bodyParts.push(paraXml(runXml(data.name, { size: 50, color: accent }), {
     align: style.headerAlign,
-    after: compact ? 40 : 70,
+    after: 80,
   }));
 
   if (data.contacts.length) {
     if (style.headerAlign === 'center') {
       const runs = data.contacts.flatMap((c, idx) => [
-        ...(idx > 0 ? [runXml('  |  ', { size: baseHalfPt - 2 })] : []),
-        runXml(`${c.label}: `, { size: baseHalfPt - 2, bold: true }),
-        linkRunXml(c.value, c.url ?? c.value, baseHalfPt - 2),
+        ...(idx > 0 ? [runXml('  |  ')] : []),
+        runXml(`${c.label}: `),
+        linkRunXml(c.value, c.url ?? c.value),
       ]).join('');
-      bodyParts.push(paraXml(runs, { align: 'center', after: compact ? 60 : 90 }));
+      bodyParts.push(paraXml(runs, { align: 'center', after: 80 }));
     } else {
       const left = data.contacts.filter((_, idx) => idx % 2 === 0);
       const right = data.contacts.filter((_, idx) => idx % 2 === 1);
@@ -566,21 +578,21 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
       const rowXmls: string[] = [];
       for (let i = 0; i < rows; i += 1) {
         const lXml = left[i]
-          ? runXml(`${left[i].label}: `, { size: baseHalfPt - 2, bold: true }) + linkRunXml(left[i].value, left[i].url ?? left[i].value, baseHalfPt - 2)
+          ? runXml(`${left[i].label}: `) + linkRunXml(left[i].value, left[i].url ?? left[i].value)
           : '';
         const rXml = right[i]
-          ? runXml(`${right[i].label}: `, { size: baseHalfPt - 2, bold: true }) + linkRunXml(right[i].value, right[i].url ?? right[i].value, baseHalfPt - 2)
+          ? runXml(`${right[i].label}: `) + linkRunXml(right[i].value, right[i].url ?? right[i].value)
           : '';
-        rowXmls.push(`<w:tr><w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/></w:tcPr>${paraXml(lXml, { after: 15 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${contentW - colW}" w:type="dxa"/></w:tcPr>${paraXml(rXml, { align: 'right', after: 15 })}</w:tc></w:tr>`);
+        rowXmls.push(`<w:tr><w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/></w:tcPr>${paraXml(lXml, { after: 18 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${contentW - colW}" w:type="dxa"/></w:tcPr>${paraXml(rXml, { align: 'right', after: 18 })}</w:tc></w:tr>`);
       }
       bodyParts.push(`<w:tbl><w:tblPr><w:tblW w:w="${contentW}" w:type="dxa"/>${noBorders}${noMargins}</w:tblPr><w:tblGrid><w:gridCol w:w="${colW}"/><w:gridCol w:w="${contentW - colW}"/></w:tblGrid>${rowXmls.join('')}</w:tbl>`);
     }
   }
 
   const addSectionHeading = (heading: string) => {
-    bodyParts.push(paraXml(runXml(heading.toUpperCase(), { size: baseHalfPt + 1, bold: true, color: accent }), {
-      before: compact ? 110 : 170,
-      after: compact ? 45 : 70,
+    bodyParts.push(paraXml(runXml(heading.toUpperCase(), { size: baseHalfPt + 4, bold: true, color: accent }), {
+      before: compact ? 140 : 200,
+      after: compact ? 50 : 75,
       borderBottom: true,
     }));
   };
@@ -593,10 +605,10 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
   for (const section of data.sections) {
     addSectionHeading(section.heading);
     if (section.kind === 'skills') {
-      const col1 = Math.round(contentW * 0.255);
+      const col1 = Math.round(contentW * 0.277);
       const col2 = contentW - col1;
       const rows = section.skills.map((row) =>
-        `<w:tr><w:tc><w:tcPr><w:tcW w:w="${col1}" w:type="dxa"/></w:tcPr>${paraXml(runXml('• ') + runXml(`${row.category}:`, { bold: true, color: accent }), { after: compact ? 12 : 22 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${col2}" w:type="dxa"/></w:tcPr>${paraXml(runXml(row.items), { after: compact ? 12 : 22 })}</w:tc></w:tr>`,
+        `<w:tr><w:tc><w:tcPr><w:tcW w:w="${col1}" w:type="dxa"/></w:tcPr>${paraXml(runXml('• ') + runXml(`${row.category}:`, { bold: true, color: accent }), { after: compact ? 18 : 28 })}</w:tc><w:tc><w:tcPr><w:tcW w:w="${col2}" w:type="dxa"/></w:tcPr>${paraXml(runXml(row.items), { after: compact ? 18 : 28 })}</w:tc></w:tr>`,
       ).join('');
       bodyParts.push(`<w:tbl><w:tblPr><w:tblW w:w="${contentW}" w:type="dxa"/>${noBorders}${noMargins}</w:tblPr><w:tblGrid><w:gridCol w:w="${col1}"/><w:gridCol w:w="${col2}"/></w:tblGrid>${rows}</w:tbl>`);
       continue;
@@ -606,10 +618,10 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
     for (const entry of normalizedEntries) {
       const linkXml = (entry.links ?? []).map((l) => runXml(' | ') + linkRunXml(l.label, l.url)).join('');
       const rightTop = entry.location && entry.subtitle ? entry.location : (entry.date ?? '');
-      const titleLine = runXml(entry.title, { color: accent })
+      const titleLine = runXml(entry.title, { bold: true, color: accent })
         + linkXml
         + (rightTop ? `<w:r><w:tab/></w:r>${runXml(rightTop)}` : '');
-      bodyParts.push(paraXml(titleLine, { tabRight: true, before: compact ? 35 : 65, after: 8 }));
+      bodyParts.push(paraXml(titleLine, { tabRight: true, before: compact ? 45 : 75, after: 10 }));
 
       if (entry.subtitle) {
         const subLine = runXml(entry.subtitle, { italic: !entry.location })
@@ -618,7 +630,7 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
       }
 
       for (const bullet of entry.bullets) {
-        bodyParts.push(paraXml(runXml(`• ${bullet}`), { indentLeft: 260, hanging: 140, after: compact ? 15 : 30 }));
+        bodyParts.push(paraXml(runXml(`• ${bullet}`), { indentLeft: 260, hanging: 140, after: compact ? 18 : 30 }));
       }
 
       if (entry.techStack?.trim()) {
@@ -633,7 +645,7 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
   const encoder = new TextEncoder();
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>`;
@@ -653,8 +665,8 @@ ${rels.map((r) => `  <Relationship Id="${r.id}" Type="http://schemas.openxmlform
   <w:body>
     ${bodyParts.join('\n    ')}
     <w:sectPr>
-      <w:pgSz w:w="12240" w:h="15840"/>
-      <w:pgMar w:top="${marginY}" w:right="${marginX}" w:bottom="${marginY}" w:left="${marginX}" w:header="360" w:footer="360" w:gutter="0"/>
+      <w:pgSz w:w="${pgW}" w:h="${pgH}"/>
+      <w:pgMar w:top="${marginY}" w:right="${marginX}" w:bottom="${marginY + 120}" w:left="${marginX}" w:header="360" w:footer="360" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
