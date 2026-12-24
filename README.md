@@ -5,6 +5,7 @@ A Next.js and TypeScript student workspace with email/password accounts, private
 - **Notes chat** searches your PDF library with hybrid Gemini + PostgreSQL full-text retrieval, streams cited Markdown answers, supports follow-up questions, lets you filter by specific PDFs, preview cited pages in-app, and generate **flashcards** & **practice quizzes** with local spaced-repetition tracking.
 - **College FAQ** searches your own handbook and policy documents with the same chat and study tools. Its built-in sample is fictional.
 - **Resume matcher** compares a pasted or imported PDF resume with a job description offline in your browser (with alias, stemming, phrase, and must-have vs nice-to-have matching), plus an optional **AI review** button powered by Gemini.
+- **History** saves tailored CVs (with PDF/DOCX/`.tex`/Overleaf re-export), personal Markdown notes, and bookmarked chat answers to your PostgreSQL account so you can access them from any device.
 
 ## Set up
 

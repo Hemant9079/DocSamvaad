@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
-  ArrowRight, ArrowUp, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
-  Copy, Download, Eye, FileText, GraduationCap, Layers, LibraryBig, LogOut, Moon, Plus,
+  ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
+  Copy, Download, Eye, FileText, GraduationCap, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
   Quote, RefreshCw, Sparkles, Sun, Trash2, X,
 } from 'lucide-react';
 import { MAX_PDF_BYTES } from '@/lib/study';
 import type { Answer, ChatSection, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
+import { HistoryPanel } from './components/history-panel';
 import { MarkdownAnswer } from './components/markdown';
 import { PdfPreview } from './components/pdf-preview';
 import type { PreviewTarget } from './components/pdf-preview';
@@ -35,7 +36,11 @@ const sections = {
   },
   resume: {
     label: 'Resume matcher', icon: BriefcaseBusiness, title: 'See how your resume fits.',
-    description: 'Compare skills offline with phrase matching, or run an optional Gemini review.',
+    description: 'Compare skills offline, tailor missing keywords, and export PDF, DOCX, or LaTeX.',
+  },
+  history: {
+    label: 'History', icon: HistoryIcon, title: 'Your saved library.',
+    description: 'Access saved CVs, notes, bookmarked answers, and study decks from any device.',
   },
 } as const;
 
@@ -133,6 +138,9 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [savedTurnId, setSavedTurnId] = useState<string | null>(null);
+  const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
+  const [renameDocValue, setRenameDocValue] = useState('');
   const [darkMode, setDarkMode] = useState(false);
   const threadEnd = useRef<HTMLDivElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -143,8 +151,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
   const current = sections[section];
   const CurrentIcon = current.icon;
-  const activeChat = section === 'resume' ? null : chats[section];
-  const chatMode = section === 'resume' ? null : sections[section];
+  const activeChat = section === 'resume' || section === 'history' ? null : chats[section];
+  const chatMode = section === 'resume' || section === 'history' ? null : sections[section];
   const turnCount = activeChat?.turns.length ?? 0;
 
   useEffect(() => {
@@ -161,7 +169,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        if (section !== 'resume' && subTab === 'chat') {
+        if (section !== 'resume' && section !== 'history' && subTab === 'chat') {
           event.preventDefault();
           composerRef.current?.focus();
         }
@@ -244,7 +252,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         setResume(saved.text);
         setResumeName(saved.name);
         setNotice('resume', formatOcrNotice(saved.ocr));
-      } else {
+      } else if (target !== 'history') {
         const document = await requestJson<SavedDocument & { ocr?: OcrReport }>('/api/pdf', options);
         const ocrNotice = formatOcrNotice(document.ocr);
         const { ocr: _ocr, ...savedDoc } = document;
@@ -392,6 +400,26 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
+  async function renameDocument(target: ChatSection, docId: string) {
+    const trimmed = renameDocValue.trim().slice(0, 250);
+    if (!trimmed) return;
+    setError(target);
+    try {
+      const updated = await requestJson<{ id: string; name: string }>(`/api/document/${docId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      updateChat(target, (chat) => ({
+        ...chat,
+        documents: chat.documents.map((doc) => (doc.id === docId ? { ...doc, name: updated.name } : doc)),
+      }));
+      setRenamingDocId(null);
+    } catch (error) {
+      setError(target, error instanceof Error ? error.message : 'Could not rename the document.');
+    }
+  }
+
   async function removeResume() {
     setError('resume');
     setLoading('resume');
@@ -460,6 +488,33 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       setCopiedId(id);
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     }).catch(() => {});
+  }
+
+  async function saveTurnToHistory(target: ChatSection, id: string, question: string, answer: Answer) {
+    setError(target);
+    try {
+      const citationLines = answer.citations.length
+        ? '\n\n**Sources:**\n' + answer.citations.map((c, idx) => `${idx + 1}. *${c.document}* (Page ${c.page})`).join('\n')
+        : '';
+      const response = await fetch('/api/history', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'note',
+          title: question.slice(0, 120),
+          content: answer.text + citationLines,
+          metadata: { sourceWorkspace: target === 'faq' ? 'College FAQ' : 'Notes chat' },
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(result.error ?? 'Could not save answer to History.');
+      }
+      setSavedTurnId(id);
+      setTimeout(() => setSavedTurnId((prev) => (prev === id ? null : prev)), 2500);
+    } catch (err) {
+      setError(target, err instanceof Error ? err.message : 'Could not save answer to History.');
+    }
   }
 
   function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, target: ChatSection) {
@@ -562,6 +617,13 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 <p role="status">Loading your workspace...</p>
               )}
             </div>
+          ) : section === 'history' ? (
+            <HistoryPanel
+              onOpenWorkspace={(target, openStudy) => {
+                setSection(target);
+                setSubTab(openStudy ? 'study' : 'chat');
+              }}
+            />
           ) : section !== 'resume' && activeChat && chatMode ? (
             <div className="workspace-grid">
               <section className="card conversation" aria-labelledby="conversation-title">
@@ -659,15 +721,26 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                                   )}
                                 </div>
                                 {answer && (
-                                  <button
-                                    type="button"
-                                    className="icon-button"
-                                    aria-label="Copy answer"
-                                    title="Copy answer"
-                                    onClick={() => copyAnswer(id, answer.text)}
-                                  >
-                                    {copiedId === id ? <Check size={14} /> : <Copy size={14} />}
-                                  </button>
+                                  <div className="header-actions">
+                                    <button
+                                      type="button"
+                                      className="icon-button"
+                                      aria-label="Save answer to History"
+                                      title="Save answer to History"
+                                      onClick={() => void saveTurnToHistory(section, id, question, answer)}
+                                    >
+                                      {savedTurnId === id ? <Check size={14} /> : <Bookmark size={14} />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-button"
+                                      aria-label="Copy answer"
+                                      title="Copy answer"
+                                      onClick={() => copyAnswer(id, answer.text)}
+                                    >
+                                      {copiedId === id ? <Check size={14} /> : <Copy size={14} />}
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                               {rewriteLabel && (
@@ -803,11 +876,33 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                           />
                           <FileText size={17} />
                           <div>
-                            <strong title={doc.name}>{doc.name}</strong>
-                            <small>
-                              {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}
-                              {doc.needsReindex && ' · Needs re-index'}
-                            </small>
+                            {renamingDocId === doc.id ? (
+                              <input
+                                type="text"
+                                className="doc-rename-input"
+                                aria-label="Rename document"
+                                maxLength={250}
+                                autoFocus
+                                value={renameDocValue}
+                                onChange={(event) => setRenameDocValue(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void renameDocument(section, doc.id);
+                                  }
+                                  if (event.key === 'Escape') setRenamingDocId(null);
+                                }}
+                                onBlur={() => setRenamingDocId(null)}
+                              />
+                            ) : (
+                              <>
+                                <strong title={doc.name}>{doc.name}</strong>
+                                <small>
+                                  {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}
+                                  {doc.needsReindex && ' · Needs re-index'}
+                                </small>
+                              </>
+                            )}
                           </div>
                           <div className="doc-actions">
                             {doc.needsReindex && (
@@ -820,6 +915,34 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                                 onClick={() => void reindex(section, doc)}
                               >
                                 <RefreshCw size={14} className={reindexingId === doc.id ? 'spin' : undefined} />
+                              </button>
+                            )}
+                            {renamingDocId === doc.id ? (
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Save name"
+                                aria-label="Save document name"
+                                onMouseDown={(event) => {
+                                  event.preventDefault();
+                                  void renameDocument(section, doc.id);
+                                }}
+                              >
+                                <Check size={14} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Rename source"
+                                aria-label={`Rename ${doc.name}`}
+                                disabled={!!loading}
+                                onClick={() => {
+                                  setRenamingDocId(doc.id);
+                                  setRenameDocValue(doc.name);
+                                }}
+                              >
+                                <Pencil size={13} />
                               </button>
                             )}
                             {doc.hasPdf && (

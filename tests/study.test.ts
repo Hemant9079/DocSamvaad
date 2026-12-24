@@ -5,10 +5,12 @@ import {
   compareResume,
   hasValidCitations,
   isChatSection,
+  isSavedItemKind,
   isStudyDeckKind,
   isUuid,
   normalizeCitationNumbers,
   parseCitationNumbers,
+  safeFileSlug,
 } from '../lib/study.ts';
 
 describe('citation parsing', () => {
@@ -101,7 +103,16 @@ describe('guards', () => {
     assert.equal(isStudyDeckKind('flashcards'), true);
     assert.equal(isStudyDeckKind('quiz'), true);
     assert.equal(isStudyDeckKind('essay'), false);
+    assert.equal(isSavedItemKind('resume'), true);
+    assert.equal(isSavedItemKind('note'), true);
+    assert.equal(isSavedItemKind('pdf'), false);
     assert.equal(isUuid('550e8400-e29b-41d4-a716-446655440000'), true);
     assert.equal(isUuid('not-a-uuid'), false);
+  });
+
+  it('builds safe download slugs', () => {
+    assert.equal(safeFileSlug('Full Stack CV.pdf'), 'full-stack-cv');
+    assert.equal(safeFileSlug('My Resume (2026).TEX'), 'my-resume-2026');
+    assert.equal(safeFileSlug('***', 'tailored-resume'), 'tailored-resume');
   });
 });

@@ -35,6 +35,35 @@ export type SavedDocument = {
 
 export type SavedTurn = { id: string; question: string; answer: Answer };
 
+export type SavedItemKind = 'resume' | 'note';
+
+export type SavedItemMetadata = {
+  matchBefore?: number | null;
+  matchAfter?: number | null;
+  addedKeywords?: string[];
+  sourceWorkspace?: string;
+  resumeData?: unknown;
+  style?: unknown;
+};
+
+export type SavedItem = {
+  id: string;
+  kind: SavedItemKind;
+  title: string;
+  content: string;
+  metadata: SavedItemMetadata;
+  createdAt: string;
+};
+
+export function isSavedItemKind(value: unknown): value is SavedItemKind {
+  return value === 'resume' || value === 'note';
+}
+
+export function safeFileSlug(name: string, fallback = 'document'): string {
+  return name.replace(/\.pdf$/i, '').replace(/\.tex$/i, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64) || fallback;
+}
+
 export type OcrReport = {
   ocrPages: number[];
   skippedPages: number[];

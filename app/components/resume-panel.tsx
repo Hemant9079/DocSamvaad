@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
-  ArrowDownToLine, ArrowRight, BriefcaseBusiness, Check, Clock, Copy,
+  ArrowDownToLine, ArrowRight, Bookmark, BriefcaseBusiness, Check, Clock, Copy,
   Download, ExternalLink, FileCode2, FileText, Lock, Palette, Plus, Sparkles, Trash2, X,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
@@ -13,7 +13,7 @@ import {
 } from '@/lib/resume-document';
 import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
-import { compareResume } from '@/lib/study';
+import { compareResume, safeFileSlug } from '@/lib/study';
 import type { ResumeComparison, ResumeReview } from '@/lib/study';
 
 type MatchSnapshot = {
@@ -75,7 +75,7 @@ function downloadTex(latex: string, filename = 'tailored-resume.tex') {
   URL.revokeObjectURL(url);
 }
 
-function openInOverleaf(latex: string) {
+function openInOverleaf(latex: string, filename = 'resume.tex') {
   const form = document.createElement('form');
   form.method = 'POST';
   form.action = 'https://www.overleaf.com/docs';
@@ -90,7 +90,7 @@ function openInOverleaf(latex: string) {
   const nameInput = document.createElement('input');
   nameInput.type = 'hidden';
   nameInput.name = 'snip_name';
-  nameInput.value = 'resume.tex';
+  nameInput.value = filename;
 
   form.append(snipInput, nameInput);
   document.body.appendChild(form);
@@ -274,6 +274,9 @@ export function ResumePanel({
   const [latexView, setLatexView] = useState<'preview' | 'diff' | 'source'>('preview');
   const [copiedTex, setCopiedTex] = useState(false);
   const [resumeEdited, setResumeEdited] = useState(false);
+  const [savingHistory, setSavingHistory] = useState(false);
+  const [savedHistory, setSavedHistory] = useState(false);
+  const [cvFileName, setCvFileName] = useState('tailored-resume');
 
   const hydratedRef = useRef(false);
 
@@ -444,6 +447,9 @@ export function ResumePanel({
       const plainAfter = data.resumeData ? structuredResumeToPlainText(data.resumeData) : latexToPlainText(data.latex);
       const afterMatch = description.trim() ? compareResume(plainAfter, description) : null;
       setTailored({ ...data, afterPercent: afterMatch?.percent ?? null });
+      const suggested = description.trim().split(/\r?\n/)[0]?.replace(/^job\s*title\s*:\s*/i, '').trim().slice(0, 70);
+      setCvFileName(suggested ? `${suggested} - CV` : 'tailored-resume');
+      setSavedHistory(false);
       setLatexView(data.resumeData ? 'preview' : (data.diff.length ? 'diff' : 'source'));
     } catch (err) {
       setTailorError(err instanceof Error ? err.message : 'Could not regenerate your CV.');
@@ -481,12 +487,46 @@ export function ResumePanel({
     try {
       const data = await ensureStructuredData();
       if (!data) return;
-      if (format === 'pdf') downloadResumePdf(data, style);
-      else downloadResumeDocx(data, style);
+      if (format === 'pdf') downloadResumePdf(data, style, `${safeFileSlug(cvFileName, 'tailored-resume')}.pdf`);
+      else downloadResumeDocx(data, style, `${safeFileSlug(cvFileName, 'tailored-resume')}.docx`);
     } catch (err) {
       setTailorError(err instanceof Error ? err.message : `Could not export ${format.toUpperCase()}.`);
     } finally {
       setExporting(null);
+    }
+  }
+
+  async function saveTailoredToHistory() {
+    if (!tailored || savingHistory) return;
+    setSavingHistory(true);
+    setTailorError('');
+    try {
+      const title = cvFileName.trim().slice(0, 140) || 'Tailored CV';
+      const response = await fetch('/api/history', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'resume',
+          title,
+          content: currentLatex,
+          metadata: {
+            matchBefore: match?.percent ?? null,
+            matchAfter: tailored.afterPercent,
+            addedKeywords: tailored.addedKeywords ?? selectedKeywords,
+            resumeData: tailored.resumeData,
+            style,
+          },
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(result.error ?? 'Could not save CV to History.');
+      }
+      setSavedHistory(true);
+    } catch (err) {
+      setTailorError(err instanceof Error ? err.message : 'Could not save CV to History.');
+    } finally {
+      setSavingHistory(false);
     }
   }
 
@@ -862,16 +902,41 @@ export function ResumePanel({
                           >
                             <Download size={14} /> {exporting === 'docx' ? 'Building DOCX…' : 'Download DOCX'}
                           </button>
-                          <button type="button" className="sample inline-btn" onClick={() => downloadTex(currentLatex)}>
+                          <button type="button" className="sample inline-btn" onClick={() => downloadTex(currentLatex, `${safeFileSlug(cvFileName, 'tailored-resume')}.tex`)}>
                             <FileCode2 size={14} /> .tex
                           </button>
                           <button type="button" className="sample inline-btn" onClick={() => copyLatex(currentLatex)}>
                             {copiedTex ? <Check size={14} /> : <Copy size={14} />} {copiedTex ? 'Copied' : 'Copy'}
                           </button>
-                          <button type="button" className="sample inline-btn" onClick={() => openInOverleaf(currentLatex)}>
+                          <button type="button" className="sample inline-btn" onClick={() => openInOverleaf(currentLatex, `${safeFileSlug(cvFileName, 'resume')}.tex`)}>
                             Overleaf <ExternalLink size={14} />
                           </button>
+                          <button
+                            type="button"
+                            className="sample inline-btn"
+                            disabled={savingHistory || savedHistory}
+                            onClick={() => void saveTailoredToHistory()}
+                          >
+                            {savedHistory ? <Check size={14} /> : <Bookmark size={14} />}
+                            {savedHistory ? 'Saved' : savingHistory ? 'Saving…' : 'Save to History'}
+                          </button>
                         </div>
+                      </div>
+
+                      <div className="cv-rename-row">
+                        <label htmlFor="cv-file-name">File / History name</label>
+                        <input
+                          id="cv-file-name"
+                          type="text"
+                          maxLength={140}
+                          placeholder="e.g. Full Stack Developer - Hemant"
+                          value={cvFileName}
+                          onChange={(event) => {
+                            setCvFileName(event.target.value);
+                            setSavedHistory(false);
+                          }}
+                        />
+                        <small>{safeFileSlug(cvFileName, 'tailored-resume')}.pdf / .docx / .tex</small>
                       </div>
 
                       {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (

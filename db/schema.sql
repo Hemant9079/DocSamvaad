@@ -83,3 +83,16 @@ CREATE TABLE IF NOT EXISTS api_rate_limit (
   count integer NOT NULL DEFAULT 1,
   PRIMARY KEY (user_id, bucket, window_start)
 );
+
+CREATE TABLE IF NOT EXISTS saved_item (
+  id uuid PRIMARY KEY,
+  user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('resume', 'note')),
+  title text NOT NULL,
+  content text NOT NULL,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS saved_item_owner_idx
+  ON saved_item (user_id, created_at DESC);
