@@ -5,7 +5,7 @@ import { buildLineDiff, isLatexFontSize, latexToPlainText } from '@/lib/latex';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
 import { enforceRateLimit } from '@/lib/rate-limit';
-import { normalizeResumeStyle } from '@/lib/resume-document';
+import { normalizeResumeStyle, renderResumeLatex } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
 
@@ -58,10 +58,15 @@ export function POST(request: NextRequest) {
     if (payload?.mode === 'structured') {
       try {
         const plain = source.includes('\\begin{document}') ? latexToPlainText(source) : source;
-        const { resumeData } = await extractStructuredResume(plain, [], description, pdfBytes, metrics?.links ?? []);
+        const { resumeData, detectedStyle, changesSummary } = await extractStructuredResume(plain, [], description, pdfBytes, metrics?.links ?? []);
+        const resolvedStyle = normalizeResumeStyle(metrics?.style ?? detectedStyle ?? style);
+        const latex = renderResumeLatex(resumeData, resolvedStyle);
         return Response.json({
           resumeData,
-          ...(metrics ? { style: metrics.style } : {}),
+          style: resolvedStyle,
+          latex,
+          changesSummary,
+          readDirectlyFromPdf: Boolean(pdfBytes?.length),
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Could not convert resume for PDF/DOCX export.';

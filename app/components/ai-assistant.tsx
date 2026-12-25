@@ -76,10 +76,12 @@ export function AiAssistantPanel({
   onClear,
 }: PanelProps) {
   const [draft, setDraft] = useState('');
-  const endRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const el = threadRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages.length, busy]);
 
   function submit() {
@@ -100,9 +102,16 @@ export function AiAssistantPanel({
     <div className="assistant-panel docked">
       <div className="assistant-header">
         <div className="assistant-title">
-          <Sparkles size={15} />
-          <strong>AI Assistant</strong>
-          <span className="count">{hasCv ? 'CV connected' : 'Workspace'}</span>
+          <span className="assistant-avatar" aria-hidden="true">
+            <Sparkles size={13} />
+          </span>
+          <div className="assistant-title-meta">
+            <strong>AI Agent</strong>
+            <span className={hasCv ? 'assistant-status connected' : 'assistant-status'}>
+              <i aria-hidden="true" />
+              {hasCv ? 'CV synced' : 'Workspace'}
+            </span>
+          </div>
         </div>
         <div className="assistant-header-actions">
           <button
@@ -113,17 +122,17 @@ export function AiAssistantPanel({
             disabled={busy}
             onClick={onToggleRag}
           >
-            <Database size={12} /> {ragEnabled ? 'RAG On' : 'RAG Auto'}
+            <Database size={11} /> {ragEnabled ? 'RAG On' : 'RAG Auto'}
           </button>
           {undoCount > 0 && (
             <button
               type="button"
-              className="link-button assistant-undo"
+              className="assistant-icon-pill"
               title="Undo last AI edit"
               disabled={busy}
               onClick={onUndo}
             >
-              <RotateCcw size={13} /> Undo ({undoCount})
+              <RotateCcw size={12} /> {undoCount}
             </button>
           )}
           {messages.length > 0 && (
@@ -141,11 +150,15 @@ export function AiAssistantPanel({
         </div>
       </div>
 
-      <div className="assistant-thread" aria-live="polite">
+      <div className="assistant-thread" ref={threadRef} aria-live="polite">
         {messages.length === 0 ? (
           <div className="assistant-empty">
+            <div className="assistant-empty-badge" aria-hidden="true">
+              <Sparkles size={20} />
+            </div>
+            <h4>Edit your CV by chatting</h4>
             <p>
-              Ask me to <strong>add a project</strong>, <strong>bold/highlight points</strong>, change font/color/spacing, rename, <strong>download PDF/DOCX/.tex</strong>, save to History, or switch pages.
+              Ask to <strong>add a project</strong>, <strong>bold metrics</strong>, tweak spacing or accent color, search your PDFs, or download PDF/DOCX.
             </p>
             <div className="assistant-chips">
               {QUICK_PROMPTS.map((prompt) => (
@@ -155,14 +168,30 @@ export function AiAssistantPanel({
                   disabled={busy}
                   onClick={() => onSend(prompt)}
                 >
-                  {prompt}
+                  <Sparkles size={12} aria-hidden="true" />
+                  <span>{prompt}</span>
                 </button>
               ))}
             </div>
           </div>
         ) : (
           messages.map((msg) => (
-            <div key={msg.id} className={msg.role === 'user' ? 'assistant-msg user' : msg.error ? 'assistant-msg bot err' : 'assistant-msg bot'}>
+            <div
+              key={msg.id}
+              className={
+                msg.role === 'user'
+                  ? 'assistant-msg user'
+                  : msg.error
+                    ? 'assistant-msg bot err'
+                    : 'assistant-msg bot'
+              }
+            >
+              {msg.role === 'assistant' && (
+                <div className="assistant-msg-label">
+                  <Sparkles size={11} aria-hidden="true" />
+                  <span>Agent</span>
+                </div>
+              )}
               <p>{msg.text}</p>
               {msg.changes && msg.changes.length > 0 && (
                 <ul className="assistant-changes">
@@ -194,33 +223,42 @@ export function AiAssistantPanel({
           ))
         )}
         {busy && (
-          <div className="assistant-msg bot">
-            <p>Working on your request…</p>
+          <div className="assistant-msg bot typing" role="status" aria-label="Agent is working">
+            <div className="assistant-msg-label">
+              <Sparkles size={11} aria-hidden="true" />
+              <span>Agent</span>
+            </div>
+            <div className="typing-dots" aria-hidden="true">
+              <span /><span /><span />
+              <small>Updating CV…</small>
+            </div>
           </div>
         )}
-        <div ref={endRef} />
       </div>
 
-      <div className="assistant-composer">
-        <textarea
-          rows={2}
-          maxLength={2500}
-          aria-label="Ask AI Assistant"
-          placeholder="Ask to edit, bold points, add a project, or download PDF…"
-          value={draft}
-          disabled={busy}
-          onKeyDown={handleKeyDown}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button
-          type="button"
-          className="send"
-          aria-label="Send to AI Assistant"
-          disabled={busy || !draft.trim()}
-          onClick={submit}
-        >
-          <ArrowUp size={17} />
-        </button>
+      <div className="assistant-composer-wrap">
+        <div className="assistant-composer">
+          <textarea
+            rows={2}
+            maxLength={2500}
+            aria-label="Ask AI Assistant"
+            placeholder="e.g. Highlight metrics in my projects…"
+            value={draft}
+            disabled={busy}
+            onKeyDown={handleKeyDown}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <button
+            type="button"
+            className="send"
+            aria-label="Send to AI Assistant"
+            disabled={busy || !draft.trim()}
+            onClick={submit}
+          >
+            <ArrowUp size={16} />
+          </button>
+        </div>
+        <span className="assistant-hint">Enter to send · Shift+Enter for new line</span>
       </div>
     </div>
   );

@@ -55,19 +55,75 @@ function pdfEscape(text: string): string {
   return out;
 }
 
-/** Approximate glyph width in pt for built-in Times / Helvetica fonts. */
+/**
+ * Exact Adobe Standard Type1 glyph widths (in 1/1000 em) for built-in PDF fonts
+ * so inline bold/regular/link transitions have zero visible kerning gaps.
+ */
+const TIMES_ROMAN_W: Record<string, number> = {
+  ' ': 250, '!': 333, '"': 408, '#': 500, '$': 500, '%': 833, '&': 778, "'": 180,
+  '(': 333, ')': 333, '*': 500, '+': 564, ',': 250, '-': 333, '.': 250, '/': 278,
+  '0': 500, '1': 500, '2': 500, '3': 500, '4': 500, '5': 500, '6': 500, '7': 500, '8': 500, '9': 500,
+  ':': 278, ';': 278, '<': 564, '=': 564, '>': 564, '?': 444, '@': 921,
+  A: 722, B: 667, C: 667, D: 722, E: 611, F: 556, G: 722, H: 722, I: 333, J: 389, K: 722, L: 611, M: 889,
+  N: 722, O: 722, P: 556, Q: 722, R: 667, S: 556, T: 611, U: 722, V: 722, W: 944, X: 722, Y: 722, Z: 611,
+  '[': 333, '\\': 278, ']': 333, '^': 469, _: 500, '`': 333,
+  a: 444, b: 500, c: 444, d: 500, e: 444, f: 333, g: 500, h: 500, i: 278, j: 278, k: 500, l: 278, m: 778,
+  n: 500, o: 500, p: 500, q: 500, r: 333, s: 389, t: 278, u: 500, v: 500, w: 722, x: 500, y: 500, z: 444,
+  '{': 480, '|': 200, '}': 480, '~': 541,
+  '•': 350, '–': 500, '—': 1000, '‘': 333, '’': 333, '“': 444, '”': 444, '…': 1000, '→': 987,
+};
+
+const TIMES_BOLD_W: Record<string, number> = {
+  ' ': 250, '!': 333, '"': 555, '#': 500, '$': 500, '%': 1000, '&': 833, "'": 278,
+  '(': 333, ')': 333, '*': 500, '+': 570, ',': 250, '-': 333, '.': 250, '/': 278,
+  '0': 500, '1': 500, '2': 500, '3': 500, '4': 500, '5': 500, '6': 500, '7': 500, '8': 500, '9': 500,
+  ':': 333, ';': 333, '<': 570, '=': 570, '>': 570, '?': 500, '@': 930,
+  A: 722, B: 667, C: 722, D: 722, E: 667, F: 611, G: 778, H: 778, I: 389, J: 500, K: 778, L: 667, M: 944,
+  N: 722, O: 778, P: 611, Q: 778, R: 722, S: 556, T: 667, U: 722, V: 722, W: 1000, X: 722, Y: 722, Z: 667,
+  '[': 333, '\\': 278, ']': 333, '^': 581, _: 500, '`': 333,
+  a: 500, b: 556, c: 444, d: 556, e: 444, f: 333, g: 500, h: 556, i: 278, j: 333, k: 556, l: 278, m: 833,
+  n: 556, o: 500, p: 556, q: 556, r: 444, s: 389, t: 333, u: 556, v: 500, w: 722, x: 500, y: 500, z: 444,
+  '{': 394, '|': 220, '}': 394, '~': 520,
+  '•': 350, '–': 500, '—': 1000, '‘': 333, '’': 333, '“': 500, '”': 500, '…': 1000, '→': 987,
+};
+
+const HELVETICA_W: Record<string, number> = {
+  ' ': 278, '!': 278, '"': 355, '#': 556, '$': 556, '%': 889, '&': 667, "'": 191,
+  '(': 333, ')': 333, '*': 389, '+': 584, ',': 278, '-': 333, '.': 278, '/': 278,
+  '0': 556, '1': 556, '2': 556, '3': 556, '4': 556, '5': 556, '6': 556, '7': 556, '8': 556, '9': 556,
+  ':': 278, ';': 278, '<': 584, '=': 584, '>': 584, '?': 556, '@': 1015,
+  A: 667, B: 667, C: 722, D: 722, E: 667, F: 611, G: 778, H: 722, I: 278, J: 500, K: 667, L: 556, M: 833,
+  N: 722, O: 778, P: 667, Q: 778, R: 722, S: 667, T: 611, U: 722, V: 667, W: 944, X: 667, Y: 667, Z: 611,
+  '[': 278, '\\': 278, ']': 278, '^': 469, _: 556, '`': 333,
+  a: 556, b: 556, c: 500, d: 556, e: 556, f: 278, g: 556, h: 556, i: 222, j: 222, k: 500, l: 222, m: 833,
+  n: 556, o: 556, p: 556, q: 556, r: 333, s: 500, t: 278, u: 556, v: 500, w: 722, x: 500, y: 500, z: 500,
+  '{': 334, '|': 260, '}': 334, '~': 584,
+  '•': 350, '–': 556, '—': 1000, '‘': 222, '’': 222, '“': 333, '”': 333, '…': 1000, '→': 987,
+};
+
+const HELVETICA_BOLD_W: Record<string, number> = {
+  ' ': 278, '!': 333, '"': 474, '#': 556, '$': 556, '%': 889, '&': 722, "'": 238,
+  '(': 333, ')': 333, '*': 389, '+': 584, ',': 278, '-': 333, '.': 278, '/': 278,
+  '0': 556, '1': 556, '2': 556, '3': 556, '4': 556, '5': 556, '6': 556, '7': 556, '8': 556, '9': 556,
+  ':': 333, ';': 333, '<': 584, '=': 584, '>': 584, '?': 611, '@': 975,
+  A: 722, B: 722, C: 722, D: 722, E: 667, F: 611, G: 778, H: 722, I: 278, J: 556, K: 722, L: 611, M: 833,
+  N: 722, O: 778, P: 667, Q: 778, R: 722, S: 667, T: 611, U: 722, V: 667, W: 944, X: 667, Y: 667, Z: 611,
+  '[': 333, '\\': 278, ']': 333, '^': 584, _: 556, '`': 333,
+  a: 556, b: 611, c: 556, d: 611, e: 556, f: 333, g: 611, h: 611, i: 278, j: 278, k: 556, l: 278, m: 889,
+  n: 611, o: 611, p: 611, q: 611, r: 389, s: 556, t: 333, u: 611, v: 556, w: 778, x: 556, y: 556, z: 500,
+  '{': 389, '|': 280, '}': 389, '~': 584,
+  '•': 350, '–': 556, '—': 1000, '‘': 278, '’': 278, '“': 500, '”': 500, '…': 1000, '→': 987,
+};
+
+/** Exact glyph width in pt using standard PDF Type1 AFM metrics. */
 function measurePdfText(text: string, size: number, bold = false, sans = false): number {
-  let factor = 0;
-  for (const ch of text.replace(/→/g, '->')) {
-    if ('ilIj.,:;|!`\'"'.includes(ch)) factor += sans ? 0.27 : 0.25;
-    else if (ch === ' ') factor += sans ? 0.30 : 0.28;
-    else if ('mwMW'.includes(ch)) factor += sans ? 0.87 : 0.84;
-    else if (ch >= 'A' && ch <= 'Z') factor += sans ? 0.68 : 0.67;
-    else if (ch >= '0' && ch <= '9') factor += 0.52;
-    else if (ch === '•') factor += 0.38;
-    else factor += sans ? 0.53 : 0.47;
+  const table = sans ? (bold ? HELVETICA_BOLD_W : HELVETICA_W) : (bold ? TIMES_BOLD_W : TIMES_ROMAN_W);
+  const fallback = sans ? 556 : 500;
+  let total = 0;
+  for (const ch of text) {
+    total += table[ch] ?? fallback;
   }
-  return factor * size * (bold ? 1.09 : 1);
+  return (total / 1000) * size;
 }
 
 function wrapText(text: string, maxWidth: number, size: number, bold = false, sans = false): string[] {
@@ -89,64 +145,66 @@ function wrapText(text: string, maxWidth: number, size: number, bold = false, sa
 }
 
 function wrapRichText(text: string, maxWidth: number, size: number, sans = false): RichTextSegment[][] {
-  const words: { text: string; bold: boolean }[] = [];
+  // Group adjacent non-whitespace runs into unbreakable word units so "(Nagios" or "Docker,"
+  // never split across lines at a bold/regular boundary.
+  const units: RichTextSegment[][] = [];
+  let currentUnit: RichTextSegment[] = [];
+  const flushUnit = () => {
+    if (currentUnit.length) {
+      units.push(currentUnit);
+      currentUnit = [];
+    }
+  };
   for (const seg of parseInlineBold(text)) {
     const tokens = seg.text.split(/(\s+)/);
     for (const token of tokens) {
       if (!token) continue;
       if (/^\s+$/.test(token)) {
-        if (words.length && words[words.length - 1].text !== ' ') {
-          words.push({ text: ' ', bold: false });
-        }
+        flushUnit();
       } else {
-        words.push({ text: token, bold: seg.bold });
+        const prev = currentUnit[currentUnit.length - 1];
+        if (prev && prev.bold === seg.bold) prev.text += token;
+        else currentUnit.push({ text: token, bold: seg.bold });
       }
     }
   }
-  while (words.length && words[words.length - 1].text === ' ') words.pop();
-  if (!words.length) return [];
+  flushUnit();
+  if (!units.length) return [];
+
+  const unitWidth = (unit: RichTextSegment[]) => unit.reduce((sum, s) => sum + measurePdfText(s.text, size, s.bold, sans), 0);
+  const spaceW = measurePdfText(' ', size, false, sans);
 
   const lines: RichTextSegment[][] = [];
   let line: RichTextSegment[] = [];
   let lineWidth = 0;
 
-  const pushToken = (token: RichTextSegment) => {
+  const pushSeg = (seg: RichTextSegment) => {
     const prev = line[line.length - 1];
-    if (prev && prev.bold === token.bold) prev.text += token.text;
-    else line.push({ ...token });
+    if (prev && prev.bold === seg.bold) prev.text += seg.text;
+    else line.push({ ...seg });
   };
 
-  for (const token of words) {
-    if (token.text === ' ') {
-      if (!line.length) continue;
-      const w = measurePdfText(' ', size, false, sans);
-      if (lineWidth + w <= maxWidth) {
-        pushToken(token);
-        lineWidth += w;
-      }
-      continue;
+  for (const unit of units) {
+    const uw = unitWidth(unit);
+    const needed = line.length ? spaceW + uw : uw;
+    if (line.length && lineWidth + needed > maxWidth) {
+      lines.push(line);
+      line = [];
+      lineWidth = 0;
+    } else if (line.length) {
+      pushSeg({ text: ' ', bold: false });
+      lineWidth += spaceW;
     }
-    const w = measurePdfText(token.text, size, token.bold, sans);
-    if (line.length && lineWidth + w > maxWidth) {
-      while (line.length && !line[line.length - 1].text.trim()) line.pop();
-      if (line.length) {
-        const last = line[line.length - 1];
-        last.text = last.text.replace(/\s+$/, '');
-        lines.push(line);
-      }
-      line = [{ ...token }];
-      lineWidth = w;
-    } else {
-      pushToken(token);
-      lineWidth += w;
-    }
+    for (const seg of unit) pushSeg(seg);
+    lineWidth += uw;
   }
-  if (line.length) {
-    const last = line[line.length - 1];
-    last.text = last.text.replace(/\s+$/, '');
-    if (last.text || line.length > 1) lines.push(line);
-  }
+  if (line.length) lines.push(line);
   return lines;
+}
+
+export function emphasizeEducationMetrics(subtitle: string): string {
+  if (subtitle.includes('**')) return subtitle;
+  return subtitle.replace(/\b((?:CGPA|GPA|Percentage|Score)\s*:\s*[\d.]+%?)/gi, '**$1**');
 }
 
 function normalizeUrl(raw?: string): string | undefined {
@@ -173,7 +231,6 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   const style = normalizeResumeStyle(rawStyle);
   const compact = style.spacing === 'compact';
   const sans = style.fontFamily === 'sans';
-  const baseSize = numericFontSize(style.fontSize) * (compact ? 0.94 : 0.996);
   const [ar, ag, ab] = hexToRgb01(style.accentColor);
   const [lr, lg, lb] = hexToRgb01(style.linkColor ?? style.accentColor);
   const accentFill = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} rg`;
@@ -184,212 +241,255 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   const pageW = style.pageSize === 'letter' ? 612 : 595.28;
   const pageH = style.pageSize === 'letter' ? 792 : 841.89;
   const marginX = style.marginX ?? 43.2;
-  const marginTop = style.marginTop ?? 28.2;
-  const marginBottom = compact ? 28 : 38;
-  const contentW = pageW - marginX * 2;
-  const lineH = baseSize * (compact ? 1.22 : 1.32);
-  const skillStep = compact ? baseSize * 1.28 : baseSize * 1.40;
 
-  const pages: PdfPage[] = [{ ops: [], annots: [] }];
-  let pageIdx = 0;
-  let y = pageH - marginTop;
+  const renderPages = (density: number): PdfPage[] => {
+    const tight = compact || density < 1;
+    const baseSize = numericFontSize(style.fontSize) * (compact ? 0.94 : 0.996) * density;
+    const marginTop = (style.marginTop ?? 28.2) * (density < 1 ? 0.85 : 1);
+    const marginBottom = tight ? 22 : 28;
+    const contentW = pageW - marginX * 2;
+    const lineH = baseSize * (tight ? 1.15 : 1.22);
+    const skillStep = baseSize * (tight ? 1.21 : 1.29);
 
-  const ensureSpace = (needed: number) => {
-    if (y - needed < marginBottom) {
-      pages.push({ ops: [], annots: [] });
-      pageIdx += 1;
-      y = pageH - marginTop;
-    }
-  };
+    const pages: PdfPage[] = [{ ops: [], annots: [] }];
+    let pageIdx = 0;
+    let y = pageH - marginTop;
 
-  const drawText = (
-    text: string,
-    x: number,
-    yPos: number,
-    size: number,
-    fontKey: 'F1' | 'F2' | 'F3',
-    fill: string,
-  ) => {
-    pages[pageIdx].ops.push(
-      `BT /${fontKey} ${pdfNum(size)} Tf ${fill} 1 0 0 1 ${pdfNum(x)} ${pdfNum(yPos)} Tm (${pdfEscape(text)}) Tj ET`,
-    );
-  };
-
-  const addLink = (x: number, yPos: number, w: number, h: number, url?: string) => {
-    const safe = normalizeUrl(url);
-    if (!safe || w <= 0) return;
-    pages[pageIdx].annots.push({ x1: x, y1: yPos - 2, x2: x + w, y2: yPos + h, url: safe });
-  };
-
-  const drawRule = (yPos: number, width = 0.65) => {
-    pages[pageIdx].ops.push(
-      `q ${accentStroke} ${pdfNum(width)} w ${pdfNum(marginX)} ${pdfNum(yPos)} m ${pdfNum(marginX + contentW)} ${pdfNum(yPos)} l S Q`,
-    );
-  };
-
-  // Header matching GeneralCV.pdf (24.8pt name, 10pt regular two-column contacts)
-  const nameSize = 24.8;
-  const nameW = measurePdfText(data.name, nameSize, false, sans);
-  const nameX = style.headerAlign === 'center' ? (pageW - nameW) / 2 : marginX;
-  y -= nameSize;
-  drawText(data.name, nameX, y, nameSize, 'F1', accentFill);
-  y -= compact ? 15 : 18;
-
-  const contactSize = baseSize;
-  if (data.contacts.length) {
-    if (style.headerAlign === 'center') {
-      const joined = data.contacts.map((c) => `${c.label}: ${c.value}`).join('  |  ');
-      for (const line of wrapText(joined, contentW, contactSize, false, sans)) {
-        const lw = measurePdfText(line, contactSize, false, sans);
-        drawText(line, (pageW - lw) / 2, y, contactSize, 'F1', bodyFill);
-        y -= contactSize * 1.25;
+    const ensureSpace = (needed: number) => {
+      if (y - needed < marginBottom) {
+        pages.push({ ops: [], annots: [] });
+        pageIdx += 1;
+        y = pageH - marginTop;
       }
-    } else {
-      const left = data.contacts.filter((_, idx) => idx % 2 === 0);
-      const right = data.contacts.filter((_, idx) => idx % 2 === 1);
-      const rows = Math.max(left.length, right.length);
-      for (let i = 0; i < rows; i += 1) {
-        if (left[i]) {
-          const prefix = `${left[i].label}: `;
-          const pw = measurePdfText(prefix, contactSize, false, sans) + 2;
-          const vw = measurePdfText(left[i].value, contactSize, false, sans);
-          drawText(prefix, marginX, y, contactSize, 'F1', bodyFill);
-          drawText(left[i].value, marginX + pw, y, contactSize, 'F1', linkFill);
-          addLink(marginX + pw, y, vw, contactSize, left[i].url ?? left[i].value);
-        }
-        if (right[i]) {
-          const prefix = `${right[i].label}: `;
-          const pw = measurePdfText(prefix, contactSize, false, sans) + 2;
-          const vw = measurePdfText(right[i].value, contactSize, false, sans);
-          const startX = marginX + contentW - (pw + vw);
-          drawText(prefix, startX, y, contactSize, 'F1', bodyFill);
-          drawText(right[i].value, startX + pw, y, contactSize, 'F1', linkFill);
-          addLink(startX + pw, y, vw, contactSize, right[i].url ?? right[i].value);
-        }
-        y -= compact ? 11.5 : 12.6;
-      }
-    }
-  }
+    };
 
-  const drawSectionHeading = (heading: string, first = false) => {
-    y -= first ? (compact ? 12 : 16) : (compact ? 8 : 11.5);
-    ensureSpace(28);
-    drawText(heading.toUpperCase(), marginX, y, baseSize * 1.2, 'F1', accentFill);
-    y -= 3.5;
-    drawRule(y, 0.65);
-    y -= compact ? 11.5 : 13;
-  };
-
-  const drawRichLine = (segments: RichTextSegment[], startX: number, yPos: number, size: number, fill: string) => {
-    let cx = startX;
-    for (const seg of segments) {
-      if (!seg.text) continue;
-      drawText(seg.text, cx, yPos, size, seg.bold ? 'F2' : 'F1', fill);
-      cx += measurePdfText(seg.text, size, seg.bold, sans);
-    }
-  };
-
-  let isFirstSection = true;
-  if (data.summary?.trim()) {
-    drawSectionHeading('Summary', isFirstSection);
-    isFirstSection = false;
-    for (const richLine of wrapRichText(data.summary.trim(), contentW, baseSize, sans)) {
-      ensureSpace(lineH);
-      drawRichLine(richLine, marginX, y, baseSize, bodyFill);
-      y -= lineH;
-    }
-  }
-
-  for (const section of data.sections) {
-    drawSectionHeading(section.heading, isFirstSection);
-    isFirstSection = false;
-
-    if (section.kind === 'skills') {
-      const labelColW = contentW * 0.277;
-      const valX = marginX + labelColW;
-      const valW = contentW - labelColW;
-      for (const row of section.skills) {
-        const wrapped = wrapText(row.items, valW, baseSize, false, sans);
-        ensureSpace(Math.max(1, wrapped.length) * skillStep);
-        drawText('•', marginX, y, baseSize, 'F1', bodyFill);
-        drawText(`${row.category}:`, marginX + 10, y, baseSize, 'F2', accentFill);
-        wrapped.forEach((line, idx) => {
-          drawText(line, valX, y - idx * lineH, baseSize, 'F1', bodyFill);
+    const drawText = (
+      text: string,
+      x: number,
+      yPos: number,
+      size: number,
+      fontKey: 'F1' | 'F2' | 'F3' | 'F4',
+      fill: string,
+    ) => {
+      if (!text) return;
+      if (fontKey !== 'F4' && text.includes('→')) {
+        // Split out → so it renders as a crisp vector right arrow using PDF's built-in Symbol font (\256).
+        const parts = text.split('→');
+        let cx = x;
+        parts.forEach((part, idx) => {
+          if (part) {
+            pages[pageIdx].ops.push(
+              `BT /${fontKey} ${pdfNum(size)} Tf ${fill} 1 0 0 1 ${pdfNum(cx)} ${pdfNum(yPos)} Tm (${pdfEscape(part)}) Tj ET`,
+            );
+            cx += measurePdfText(part, size, fontKey === 'F2', sans);
+          }
+          if (idx < parts.length - 1) {
+            pages[pageIdx].ops.push(
+              `BT /F4 ${pdfNum(size)} Tf ${fill} 1 0 0 1 ${pdfNum(cx)} ${pdfNum(yPos)} Tm (\\256) Tj ET`,
+            );
+            cx += measurePdfText('→', size, false, sans);
+          }
         });
-        y -= wrapped.length === 1 ? skillStep : wrapped.length * lineH + 2;
+        return;
       }
-      continue;
+      pages[pageIdx].ops.push(
+        `BT /${fontKey} ${pdfNum(size)} Tf ${fill} 1 0 0 1 ${pdfNum(x)} ${pdfNum(yPos)} Tm (${pdfEscape(text)}) Tj ET`,
+      );
+    };
+
+    const addLink = (x: number, yPos: number, w: number, h: number, url?: string) => {
+      const safe = normalizeUrl(url);
+      if (!safe || w <= 0) return;
+      pages[pageIdx].annots.push({ x1: x, y1: yPos - 2, x2: x + w, y2: yPos + h, url: safe });
+    };
+
+    const drawRule = (yPos: number, width = 0.65) => {
+      pages[pageIdx].ops.push(
+        `q ${accentStroke} ${pdfNum(width)} w ${pdfNum(marginX)} ${pdfNum(yPos)} m ${pdfNum(marginX + contentW)} ${pdfNum(yPos)} l S Q`,
+      );
+    };
+
+    // Header matching GeneralCV.pdf (24.8pt name, 10pt regular two-column contacts)
+    const nameSize = 24.8 * density;
+    const nameW = measurePdfText(data.name, nameSize, false, sans);
+    const nameX = style.headerAlign === 'center' ? (pageW - nameW) / 2 : marginX;
+    y -= nameSize;
+    drawText(data.name, nameX, y, nameSize, 'F1', accentFill);
+    y -= tight ? 13 : 16;
+
+    const contactSize = baseSize;
+    if (data.contacts.length) {
+      if (style.headerAlign === 'center') {
+        const joined = data.contacts.map((c) => `${c.label}: ${c.value}`).join('  |  ');
+        for (const line of wrapText(joined, contentW, contactSize, false, sans)) {
+          const lw = measurePdfText(line, contactSize, false, sans);
+          drawText(line, (pageW - lw) / 2, y, contactSize, 'F1', bodyFill);
+          y -= contactSize * 1.22;
+        }
+      } else {
+        const left = data.contacts.filter((_, idx) => idx % 2 === 0);
+        const right = data.contacts.filter((_, idx) => idx % 2 === 1);
+        const rows = Math.max(left.length, right.length);
+        for (let i = 0; i < rows; i += 1) {
+          if (left[i]) {
+            const prefix = `${left[i].label}: `;
+            const pw = measurePdfText(prefix, contactSize, false, sans) + 1.5;
+            const vw = measurePdfText(left[i].value, contactSize, false, sans);
+            drawText(prefix, marginX, y, contactSize, 'F1', bodyFill);
+            drawText(left[i].value, marginX + pw, y, contactSize, 'F1', linkFill);
+            addLink(marginX + pw, y, vw, contactSize, left[i].url ?? left[i].value);
+          }
+          if (right[i]) {
+            const prefix = `${right[i].label}: `;
+            const pw = measurePdfText(prefix, contactSize, false, sans) + 1.5;
+            const vw = measurePdfText(right[i].value, contactSize, false, sans);
+            const startX = marginX + contentW - (pw + vw);
+            drawText(prefix, startX, y, contactSize, 'F1', bodyFill);
+            drawText(right[i].value, startX + pw, y, contactSize, 'F1', linkFill);
+            addLink(startX + pw, y, vw, contactSize, right[i].url ?? right[i].value);
+          }
+          y -= tight ? 11 : 12;
+        }
+      }
     }
 
-    const isEducationSection = /education|academic/i.test(section.heading);
-    const normalizedEntries = section.entries.map((raw) => normalizeEntryLayout(raw, section.heading));
+    const drawSectionHeading = (heading: string, first = false) => {
+      y -= first ? (tight ? 10 : 13) : (tight ? 6.5 : 9.5);
+      ensureSpace(26);
+      drawText(heading.toUpperCase(), marginX, y, baseSize * 1.2, 'F1', accentFill);
+      y -= 3.2;
+      drawRule(y, 0.65);
+      y -= tight ? 10.5 : 11.8;
+    };
 
-    for (let i = 0; i < normalizedEntries.length; i += 1) {
-      const entry = normalizedEntries[i];
-      const isEducationEntry = isEducationSection || Boolean(entry.location && entry.subtitle);
-      ensureSpace(lineH * 1.6);
-
-      let cursorX = marginX;
-      drawText(entry.title, cursorX, y, baseSize, isEducationEntry ? 'F2' : 'F2', accentFill);
-      cursorX += measurePdfText(entry.title, baseSize, true, sans);
-
-      if (entry.links?.length) {
-        for (const link of entry.links) {
-          const sep = ' | ';
-          drawText(sep, cursorX, y, baseSize, 'F1', bodyFill);
-          cursorX += measurePdfText(sep, baseSize, false, sans);
-          drawText(link.label, cursorX, y, baseSize, 'F1', linkFill);
-          const lw = measurePdfText(link.label, baseSize, false, sans);
-          addLink(cursorX, y, lw, baseSize, link.url);
-          cursorX += lw;
-        }
+    const drawRichLine = (segments: RichTextSegment[], startX: number, yPos: number, size: number, fill: string) => {
+      let cx = startX;
+      for (const seg of segments) {
+        if (!seg.text) continue;
+        drawText(seg.text, cx, yPos, size, seg.bold ? 'F2' : 'F1', fill);
+        cx += measurePdfText(seg.text, size, seg.bold, sans);
       }
+    };
 
-      const rightTop = isEducationEntry ? (entry.location ?? '') : (entry.date ?? '');
-      if (rightTop) {
-        const rw = measurePdfText(rightTop, baseSize, false, sans);
-        drawText(rightTop, marginX + contentW - rw, y, baseSize, 'F1', bodyFill);
-      }
-      y -= lineH;
-
-      if (entry.subtitle) {
+    let isFirstSection = true;
+    if (data.summary?.trim()) {
+      drawSectionHeading('Summary', isFirstSection);
+      isFirstSection = false;
+      for (const richLine of wrapRichText(data.summary.trim(), contentW, baseSize, sans)) {
         ensureSpace(lineH);
-        drawText(entry.subtitle, marginX, y, baseSize, isEducationEntry ? 'F1' : 'F3', bodyFill);
-        if (isEducationEntry && entry.date) {
-          const dw = measurePdfText(entry.date, baseSize, false, sans);
-          drawText(entry.date, marginX + contentW - dw, y, baseSize, 'F1', bodyFill);
-        }
+        drawRichLine(richLine, marginX, y, baseSize, bodyFill);
         y -= lineH;
       }
+    }
 
-      const bulletX = marginX + 10;
-      const textX = marginX + 20;
-      const textW = contentW - 20;
-      for (const bullet of entry.bullets) {
-        const lines = wrapRichText(bullet, textW, baseSize, sans);
-        ensureSpace(lines.length * lineH);
-        drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
-        lines.forEach((richLine, idx) => {
-          drawRichLine(richLine, textX, y - idx * lineH, baseSize, bodyFill);
-        });
-        y -= lines.length * lineH + (compact ? 0.5 : 1.5);
+    for (const section of data.sections) {
+      drawSectionHeading(section.heading, isFirstSection);
+      isFirstSection = false;
+
+      if (section.kind === 'skills') {
+        const labelColW = contentW * 0.277;
+        const valX = marginX + labelColW;
+        const valW = contentW - labelColW;
+        for (const row of section.skills) {
+          const wrapped = wrapText(row.items, valW, baseSize, false, sans);
+          ensureSpace(Math.max(1, wrapped.length) * skillStep);
+          drawText('•', marginX, y, baseSize, 'F1', bodyFill);
+          drawText(`${row.category}:`, marginX + 10, y, baseSize, 'F2', accentFill);
+          wrapped.forEach((line, idx) => {
+            drawText(line, valX, y - idx * lineH, baseSize, 'F1', bodyFill);
+          });
+          y -= wrapped.length === 1 ? skillStep : wrapped.length * lineH + 1.5;
+        }
+        continue;
       }
 
-      if (entry.techStack?.trim()) {
-        const full = `**Tech Stack:** ${entry.techStack.trim()}`;
-        const lines = wrapRichText(full, textW, baseSize, sans);
-        ensureSpace(lines.length * lineH);
-        drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
-        lines.forEach((richLine, idx) => {
-          drawRichLine(richLine, textX, y - idx * lineH, baseSize, bodyFill);
-        });
-        y -= lines.length * lineH + (compact ? 0.5 : 1.5);
-      }
+      const isEducationSection = /education|academic/i.test(section.heading);
+      const normalizedEntries = section.entries.map((raw) => normalizeEntryLayout(raw, section.heading));
 
-      if (i < normalizedEntries.length - 1) {
-        const hasBody = entry.bullets.length > 0 || Boolean(entry.techStack?.trim());
-        y -= hasBody ? (compact ? 4 : 7) : isEducationEntry ? (compact ? 3 : 4.5) : (compact ? 1 : 2.2);
+      for (let i = 0; i < normalizedEntries.length; i += 1) {
+        const entry = normalizedEntries[i];
+        const isEducationEntry = isEducationSection || Boolean(entry.location && entry.subtitle);
+        ensureSpace(lineH * 1.6);
+
+        let cursorX = marginX;
+        drawText(entry.title, cursorX, y, baseSize, 'F2', accentFill);
+        cursorX += measurePdfText(entry.title, baseSize, true, sans);
+
+        if (entry.links?.length) {
+          for (const link of entry.links) {
+            const sep = ' | ';
+            drawText(sep, cursorX, y, baseSize, 'F1', bodyFill);
+            cursorX += measurePdfText(sep, baseSize, false, sans);
+            drawText(link.label, cursorX, y, baseSize, 'F1', linkFill);
+            const lw = measurePdfText(link.label, baseSize, false, sans);
+            addLink(cursorX, y, lw, baseSize, link.url);
+            cursorX += lw;
+          }
+        }
+
+        const rightTop = isEducationEntry ? (entry.location ?? '') : (entry.date ?? '');
+        if (rightTop) {
+          const rw = measurePdfText(rightTop, baseSize, false, sans);
+          drawText(rightTop, marginX + contentW - rw, y, baseSize, 'F1', bodyFill);
+        }
+        y -= lineH;
+
+        if (entry.subtitle) {
+          ensureSpace(lineH);
+          if (isEducationEntry) {
+            drawRichLine(parseInlineBold(emphasizeEducationMetrics(entry.subtitle)), marginX, y, baseSize, bodyFill);
+          } else {
+            drawText(entry.subtitle, marginX, y, baseSize, 'F3', bodyFill);
+          }
+          if (isEducationEntry && entry.date) {
+            const dw = measurePdfText(entry.date, baseSize, false, sans);
+            drawText(entry.date, marginX + contentW - dw, y, baseSize, 'F1', bodyFill);
+          }
+          y -= lineH;
+        }
+
+        const bulletX = marginX + 10;
+        const textX = marginX + 20;
+        const textW = contentW - 20;
+        for (const bullet of entry.bullets) {
+          const lines = wrapRichText(bullet, textW, baseSize, sans);
+          ensureSpace(lines.length * lineH);
+          drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
+          lines.forEach((richLine, idx) => {
+            drawRichLine(richLine, textX, y - idx * lineH, baseSize, bodyFill);
+          });
+          y -= lines.length * lineH + (tight ? 0.5 : 1.1);
+        }
+
+        if (entry.techStack?.trim()) {
+          const full = `**Tech Stack:** ${entry.techStack.trim()}`;
+          const lines = wrapRichText(full, textW, baseSize, sans);
+          ensureSpace(lines.length * lineH);
+          drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
+          lines.forEach((richLine, idx) => {
+            drawRichLine(richLine, textX, y - idx * lineH, baseSize, bodyFill);
+          });
+          y -= lines.length * lineH + (tight ? 0.5 : 1.1);
+        }
+
+        if (i < normalizedEntries.length - 1) {
+          const hasBody = entry.bullets.length > 0 || Boolean(entry.techStack?.trim());
+          y -= hasBody ? (tight ? 3.2 : 5.2) : isEducationEntry ? (tight ? 2.4 : 3.6) : (tight ? 1 : 1.8);
+        }
       }
+    }
+    return pages;
+  };
+
+  // Auto-fit slightly overflowing 1-page CVs cleanly onto 1 single page (like LaTeX / Overleaf).
+  let pages = renderPages(1);
+  if (pages.length === 2) {
+    const fitted94 = renderPages(0.94);
+    if (fitted94.length === 1) {
+      pages = fitted94;
+    } else {
+      const fitted89 = renderPages(0.89);
+      if (fitted89.length === 1) pages = fitted89;
     }
   }
 
@@ -405,6 +505,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   const f1 = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${sans ? 'Helvetica' : 'Times-Roman'} /Encoding /WinAnsiEncoding >>`);
   const f2 = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${sans ? 'Helvetica-Bold' : 'Times-Bold'} /Encoding /WinAnsiEncoding >>`);
   const f3 = addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${sans ? 'Helvetica-Oblique' : 'Times-Italic'} /Encoding /WinAnsiEncoding >>`);
+  const f4 = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>');
 
   const pageIds: number[] = [];
   for (const page of pages) {
@@ -419,7 +520,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
     }
     const annotRef = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
     const pId = addObj(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pdfNum(pageW)} ${pdfNum(pageH)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R >> >> /Contents ${contentId} 0 R${annotRef} >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pdfNum(pageW)} ${pdfNum(pageH)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R /F4 ${f4} 0 R >> >> /Contents ${contentId} 0 R${annotRef} >>`,
     );
     pageIds.push(pId);
   }
@@ -695,7 +796,10 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
       bodyParts.push(paraXml(titleLine, { tabRight: true, before: compact ? 45 : 75, after: 10 }));
 
       if (entry.subtitle) {
-        const subLine = runXml(entry.subtitle, { italic: !entry.location })
+        const subInner = entry.location
+          ? richRunsXml(emphasizeEducationMetrics(entry.subtitle))
+          : runXml(entry.subtitle, { italic: true });
+        const subLine = subInner
           + (entry.location && entry.date ? `<w:r><w:tab/></w:r>${runXml(entry.date)}` : '');
         bodyParts.push(paraXml(subLine, { tabRight: Boolean(entry.location && entry.date), after: 15 }));
       }

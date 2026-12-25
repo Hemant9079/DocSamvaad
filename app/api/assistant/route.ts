@@ -47,7 +47,6 @@ export function POST(request: NextRequest) {
       style?: Partial<ResumeStyle> | null;
       workspaceSummary?: {
         notesDocs?: unknown;
-        faqDocs?: unknown;
         hasSavedResume?: unknown;
       } | null;
       useUploadedPdf?: unknown;
@@ -137,7 +136,6 @@ export function POST(request: NextRequest) {
         style,
         workspaceSummary: {
           notesDocs: cleanNames(payload?.workspaceSummary?.notesDocs),
-          faqDocs: cleanNames(payload?.workspaceSummary?.faqDocs),
           hasSavedResume: payload?.workspaceSummary?.hasSavedResume === true,
         },
         pdfBytes,

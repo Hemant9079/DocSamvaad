@@ -454,7 +454,7 @@ export function HistoryPanel({
                       {turn.workspace === 'faq' ? <GraduationCap size={14} /> : <BookOpen size={14} />}
                       <span>
                         <strong>{turn.question}</strong>
-                        <small>{turn.workspace === 'faq' ? 'College FAQ' : 'Notes chat'} · {turn.mode === 'generated' ? 'AI summary' : 'Excerpts'} · {formatDate(turn.createdAt)}</small>
+                        <small>{turn.workspace === 'faq' ? 'Archived FAQ' : 'Notes chat'} · {turn.mode === 'generated' ? 'AI summary' : 'Excerpts'} · {formatDate(turn.createdAt)}</small>
                       </span>
                       <ArrowRight size={14} />
                     </button>
@@ -474,7 +474,7 @@ export function HistoryPanel({
                       {deck.kind === 'quiz' ? <ListChecks size={14} /> : <Layers size={14} />}
                       <span>
                         <strong>{deck.title}</strong>
-                        <small>{deck.workspace === 'faq' ? 'College FAQ' : 'Notes chat'} · {deck.count} {deck.kind === 'quiz' ? 'questions' : 'cards'} · {formatDate(deck.createdAt)}</small>
+                        <small>{deck.workspace === 'faq' ? 'Archived FAQ' : 'Notes chat'} · {deck.count} {deck.kind === 'quiz' ? 'questions' : 'cards'} · {formatDate(deck.createdAt)}</small>
                       </span>
                       <ArrowRight size={14} />
                     </button>

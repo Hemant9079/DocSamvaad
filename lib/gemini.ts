@@ -943,7 +943,7 @@ export async function tailorLatexResume({
 }
 
 export type AssistantDownloadTarget = 'pdf' | 'docx' | 'tex' | 'overleaf';
-export type AssistantNavigateTarget = 'notes' | 'faq' | 'resume' | 'history' | 'study';
+export type AssistantNavigateTarget = 'notes' | 'resume' | 'history' | 'study';
 
 export type AssistantHistoryMessage = {
   role: 'user' | 'assistant';
@@ -1084,7 +1084,7 @@ export async function runResumeAssistant({
   jobDescription?: string;
   cvFileName?: string;
   style?: ResumeStyle;
-  workspaceSummary?: { notesDocs: string[]; faqDocs: string[]; savedNotesCount?: number; hasSavedResume?: boolean };
+  workspaceSummary?: { notesDocs: string[]; savedNotesCount?: number; hasSavedResume?: boolean };
   pdfBytes?: Buffer;
   pdfLinks?: ExtractedPdfLink[];
   ragSources?: AssistantRagSource[];
@@ -1103,7 +1103,7 @@ export async function runResumeAssistant({
   const isCompoundEdit = /\b(add\s+(?:a\s+)?(?:new\s+)?project|add\s+experience|add\s+bullet|rewrite|reword|shorten|remove|delete|reorder|move|fix\s+typo|change\s+title|replace)\b/.test(lowerInst);
   if (usePatchMode && resumeData && !isCompoundEdit && !ragSources.length) {
     const wantsHighlight = /\b(highlight|highligh|highligt|bold|emphasize|mark)\b/.test(lowerInst);
-    const wantsTech = /\b(tech\s*stack|technolog|tool|skill|metric|achievement|key\s+point|important)\b/.test(lowerInst);
+    const wantsTech = /\b(tech\s*stack|technolog\w*|tools?|skills?|metrics?|achievements?|key\s+points?|important)\b/.test(lowerInst);
     const wantsDownloadPdf = /\b(download|export)\b.*\bpdf\b/.test(lowerInst);
     const wantsDownloadDocx = /\b(download|export)\b.*\b(docx|word)\b/.test(lowerInst);
     const wantsDownloadTex = /\b(download|export)\b.*\b(\.?tex|latex)\b/.test(lowerInst);
@@ -1144,9 +1144,8 @@ export async function runResumeAssistant({
             : undefined;
     const navigate: AssistantNavigateTarget | undefined = /\b(open|go\s+to|switch\s+to|show)\s+history\b/.test(lowerInst) ? 'history'
       : /\b(open|go\s+to|switch\s+to|show)\s+(notes|chat)\b/.test(lowerInst) ? 'notes'
-        : /\b(open|go\s+to|switch\s+to|show)\s+(faq|college)\b/.test(lowerInst) ? 'faq'
-          : /\b(open|go\s+to|switch\s+to|show)\s+(study|flashcard|quiz)\b/.test(lowerInst) ? 'study'
-            : undefined;
+        : /\b(open|go\s+to|switch\s+to|show)\s+(study|flashcard|quiz)\b/.test(lowerInst) ? 'study'
+          : undefined;
 
     const renameMatch = instruction.match(/\brename(?:\s+(?:it|this|cv|resume|file))?\s+to\s+["']?([^"'\n,]{2,80})["']?/i);
     const cvFileNameNext = renameMatch?.[1]?.trim();
@@ -1311,14 +1310,14 @@ export async function runResumeAssistant({
           '- `cvFileName`: clean short title (no extension) only when asked to rename.',
           '- `download`: "pdf" | "docx" | "tex" | "overleaf" ONLY when explicitly asked to download/export/open in Overleaf.',
           '- `saveToHistory`: true ONLY when explicitly asked to save.',
-          '- `navigate`: "notes" | "faq" | "resume" | "history" | "study" ONLY when explicitly asked to open/switch tabs.',
+          '- `navigate`: "notes" | "resume" | "history" | "study" ONLY when explicitly asked to open/switch tabs.',
           'Keep `reply` concise (1-2 sentences) and list short bullets in `changes`. Return JSON only.',
         ].join('\n'),
       }],
     },
     contents: [{ parts }],
     generationConfig: {
-      maxOutputTokens: usePatchMode ? 2048 : 8192,
+      maxOutputTokens: usePatchMode ? 4096 : 8192,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
@@ -1346,7 +1345,7 @@ export async function runResumeAssistant({
           cvFileName: { type: 'STRING' },
           download: { type: 'STRING', enum: ['pdf', 'docx', 'tex', 'overleaf'] },
           saveToHistory: { type: 'BOOLEAN' },
-          navigate: { type: 'STRING', enum: ['notes', 'faq', 'resume', 'history', 'study'] },
+          navigate: { type: 'STRING', enum: ['notes', 'resume', 'history', 'study'] },
         },
       },
     },
@@ -1424,7 +1423,7 @@ export async function runResumeAssistant({
   const download = (parsed.download === 'pdf' || parsed.download === 'docx' || parsed.download === 'tex' || parsed.download === 'overleaf')
     ? parsed.download
     : undefined;
-  const navigate = (parsed.navigate === 'notes' || parsed.navigate === 'faq' || parsed.navigate === 'resume' || parsed.navigate === 'history' || parsed.navigate === 'study')
+  const navigate = (parsed.navigate === 'notes' || parsed.navigate === 'resume' || parsed.navigate === 'history' || parsed.navigate === 'study')
     ? parsed.navigate
     : undefined;
 

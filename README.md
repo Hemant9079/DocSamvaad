@@ -3,8 +3,8 @@
 A Next.js and TypeScript student workspace with email/password accounts, private PDF libraries, and saved chat history.
 
 - **Notes chat** searches your PDF library with hybrid Gemini + PostgreSQL full-text retrieval, streams cited Markdown answers, supports follow-up questions, lets you filter by specific PDFs, preview cited pages in-app, and generate **flashcards** & **practice quizzes** with local spaced-repetition tracking.
-- **College FAQ** searches your own handbook and policy documents with the same chat and study tools. Its built-in sample is fictional.
 - **Resume matcher** compares a pasted or imported PDF resume with a job description offline in your browser (with alias, stemming, phrase, and must-have vs nice-to-have matching), plus an optional **AI review** button powered by Gemini.
+- **CV Editor** provides an Overleaf-style split editor to upload any CV PDF or paste LaTeX, edit code or chat with the AI Agent, preview page-fitted output, and export PDF, DOCX, or `.tex`.
 - **History** saves tailored CVs (with PDF/DOCX/`.tex`/Overleaf re-export), personal Markdown notes, and bookmarked chat answers to your PostgreSQL account so you can access them from any device.
 
 ## Set up
@@ -16,7 +16,7 @@ Use Node.js 22 or newer and a PostgreSQL database that supports pgvector. Create
 | `DATABASE_URL` | PostgreSQL connection string. Use a connection and role that can create tables and enable the `vector` extension during setup. |
 | `BETTER_AUTH_SECRET` | A private random secret of at least 32 characters. |
 | `BETTER_AUTH_URL` | The app origin, such as `http://localhost:3000` for local development. Open the app at this same origin. |
-| `GEMINI_API_KEY` | Required for indexing documents and searching notes and FAQs. |
+| `GEMINI_API_KEY` | Required for indexing documents and searching notes. |
 | `GEMINI_EMBEDDING_MODEL` | Optional. Defaults to `gemini-embedding-2`. Use the same model for upload and search. If you change models, re-upload existing documents to index them again. |
 | `GEMINI_MODEL` | Optional Gemini text generation model (e.g. `gemini-3.8-flash`). Leave blank to get cited excerpts. |
 
@@ -30,7 +30,7 @@ Database setup creates the Better Auth and DocSamvaad tables and enables pgvecto
 
 ## What is stored
 
-PostgreSQL saves the original notes and FAQ PDFs, page-level excerpts, 768-dimensional embeddings, and chat turns by account and workspace. Deleting a PDF removes its file and index. Saved answers retain their citation excerpts until you clear the conversation. The most recent imported resume PDF is saved separately. Pasted resume text and job descriptions stay in the browser.
+PostgreSQL saves the original notes PDFs, page-level excerpts, 768-dimensional embeddings, and chat turns by account and workspace. Deleting a PDF removes its file and index. Saved answers retain their citation excerpts until you clear the conversation. The most recent imported resume PDF is saved separately. Pasted resume text and job descriptions stay in the browser.
 
 DocSamvaad sends document chunks and questions to Gemini for embedding. If answer generation is configured, it also sends the question and retrieved excerpts to Gemini. PDF uploads support up to 4 MB, 250 pages, and 200,000 extracted characters. Image-only pages can be indexed when the OCR service is configured.
 

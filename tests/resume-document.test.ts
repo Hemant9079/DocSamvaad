@@ -225,6 +225,41 @@ describe('inline bold highlights', () => {
     assert.ok(pdfText.includes('(42%) Tj'));
     assert.ok(!pdfText.includes('**42%**'));
 
+    // Verify real Symbol arrow (\256) instead of ASCII "->" and exact AFM kerning width
+    const arrowResume: StructuredResume = {
+      ...SAMPLE_RESUME,
+      sections: [{
+        kind: 'entries',
+        heading: 'Projects',
+        entries: [{ title: 'Ledger', bullets: ['Fallback Groq → **Gemini** → OpenAI'], techStack: 'Next.js, Gemini' }],
+      }],
+    };
+    const arrowPdf = new TextDecoder('latin1').decode(buildResumePdfBytes(arrowResume, DEFAULT_RESUME_STYLE));
+    assert.ok(arrowPdf.includes('/BaseFont /Symbol'));
+    assert.ok(arrowPdf.includes('/F4 9.96 Tf 0 0 0 rg') && arrowPdf.includes('(\\256) Tj'));
+    assert.ok(!arrowPdf.includes('->'));
+
+    // Verify Education CGPA/Percentage bolding and no dangling "(" at wrap boundary
+    const denseCv: StructuredResume = {
+      ...SAMPLE_RESUME,
+      sections: [
+        ...SAMPLE_RESUME.sections,
+        {
+          kind: 'entries',
+          heading: 'Projects',
+          entries: [{
+            title: 'Ledger',
+            bullets: [
+              'Persisted session-based auth, saved favourites, and historical analyses in **MongoDB Atlas**; automated **AWS EC2** provisioning (**Terraform**), **Nginx**/PM2 deployment self-healing recovery (**Ansible**), and live service/SSL monitoring (**Nagios** Core + NRPE), deployed on **Vercel** / **Render**.',
+            ],
+          }],
+        },
+      ],
+    };
+    const densePdf = new TextDecoder('latin1').decode(buildResumePdfBytes(denseCv, DEFAULT_RESUME_STYLE));
+    assert.ok(densePdf.includes('(CGPA: 7.12) Tj'));
+    assert.ok(!densePdf.includes('monitoring () Tj'));
+
     const docxText = new TextDecoder('utf-8').decode(buildResumeDocxBytes(richResume, DEFAULT_RESUME_STYLE));
     assert.ok(docxText.includes('<w:b/>'));
     assert.ok(docxText.includes('42%'));

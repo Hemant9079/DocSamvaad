@@ -5,7 +5,7 @@ import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
   ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
-  Copy, Download, Eye, FileText, GraduationCap, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
+  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
   Quote, RefreshCw, Sparkles, Sun, Trash2, X,
 } from 'lucide-react';
 import { buildLineDiff, latexToPlainText } from '@/lib/latex';
@@ -13,8 +13,9 @@ import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } 
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
 import { compareResume, MAX_PDF_BYTES, safeFileSlug } from '@/lib/study';
-import type { Answer, ChatSection, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
+import type { Answer, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
 import type { AssistantChatMessage, AssistantSourceItem, CvUndoSnapshot, TailoredLatexResponse } from './components/ai-assistant';
+import { CvEditorPanel } from './components/cv-editor-panel';
 import { HistoryPanel } from './components/history-panel';
 import { MarkdownAnswer } from './components/markdown';
 import { PdfPreview } from './components/pdf-preview';
@@ -32,16 +33,13 @@ const sections = {
     sample: 'sample-notes',
     questions: ['How does spaced repetition work?', 'What is active recall?', 'How do I practise interleaving?'],
   },
-  faq: {
-    label: 'College FAQ', icon: GraduationCap, title: 'Find campus answers.',
-    description: 'Ask about admissions, campus services, or policies using the college documents you provide.',
-    upload: 'Add college PDF', empty: 'Add a handbook or an FAQ PDF to get started.',
-    sample: 'sample-faq',
-    questions: ['What are the library hours?', 'How do I request a transcript?', 'Where can I book a careers appointment?'],
-  },
   resume: {
     label: 'Resume matcher', icon: BriefcaseBusiness, title: 'See how your resume fits.',
     description: 'Compare skills offline, tailor missing keywords, and export PDF, DOCX, or LaTeX.',
+  },
+  editor: {
+    label: 'CV Editor', icon: FileCode2, title: 'Overleaf-style CV Editor.',
+    description: 'Upload any old CV PDF or paste LaTeX — edit code directly or ask the AI Agent, with instant Recompile & export.',
   },
   history: {
     label: 'History', icon: HistoryIcon, title: 'Your saved library.',
@@ -49,6 +47,7 @@ const sections = {
   },
 } as const;
 
+type ActiveChatSection = 'notes';
 type Section = keyof typeof sections;
 type SubTab = 'chat' | 'study';
 type Turn = {
@@ -59,7 +58,7 @@ type Turn = {
   streamingCitations?: Citation[];
   rewrittenQuery?: string;
 };
-type ChatState = Record<ChatSection, {
+type ChatState = Record<ActiveChatSection, {
   documents: SavedDocument[];
   turns: Turn[];
   decks: StudyDeck[];
@@ -69,7 +68,6 @@ type ChatState = Record<ChatSection, {
 
 const initialChats: ChatState = {
   notes: { documents: [], turns: [], decks: [], selectedDocIds: [], question: '' },
-  faq: { documents: [], turns: [], decks: [], selectedDocIds: [], question: '' },
 };
 
 const THEME_KEY = 'docsamvaad:theme';
@@ -129,7 +127,7 @@ function openLatexInOverleaf(latex: string, filename = 'resume.tex') {
   form.remove();
 }
 
-function workspaceUrl(section: ChatSection) {
+function workspaceUrl(section: ActiveChatSection) {
   return '/api/workspace?workspace=' + section;
 }
 
@@ -184,7 +182,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [section, setSection] = useState<Section>('notes');
   const [subTab, setSubTab] = useState<SubTab>('chat');
   const [chats, setChats] = useState(initialChats);
-  const [busy, setBusy] = useState<ChatSection | null>(null);
+  const [busy, setBusy] = useState<ActiveChatSection | null>(null);
   const [loading, setLoading] = useState<Section | null>(null);
   const [reindexingId, setReindexingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<Section, string>>>({});
@@ -202,7 +200,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
   const [renameDocValue, setRenameDocValue] = useState('');
   const [darkMode, setDarkMode] = useState(false);
-  const threadEnd = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
@@ -226,8 +224,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
   const current = sections[section];
   const CurrentIcon = current.icon;
-  const activeChat = section === 'resume' || section === 'history' ? null : chats[section];
-  const chatMode = section === 'resume' || section === 'history' ? null : sections[section];
+  const activeChat = section === 'resume' || section === 'editor' || section === 'history' ? null : chats[section];
+  const chatMode = section === 'resume' || section === 'editor' || section === 'history' ? null : sections[section];
   const turnCount = activeChat?.turns.length ?? 0;
 
   useEffect(() => {
@@ -277,7 +275,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        if (section !== 'resume' && section !== 'history' && subTab === 'chat') {
+        if (section !== 'resume' && section !== 'editor' && section !== 'history' && subTab === 'chat') {
           event.preventDefault();
           composerRef.current?.focus();
         }
@@ -289,17 +287,16 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    function read(key: ChatSection) {
+    function read(key: ActiveChatSection) {
       return requestJson<{ documents: SavedDocument[]; turns: SavedTurn[]; decks?: StudyDeck[] }>(
         workspaceUrl(key), { signal: controller.signal },
       );
     }
     const storedResume = requestJson<{ name: string; text: string } | null>('/api/resume', { signal: controller.signal });
-    Promise.all([read('notes'), read('faq'), storedResume]).then(([notes, faq, saved]) => {
+    Promise.all([read('notes'), storedResume]).then(([notes, saved]) => {
       if (controller.signal.aborted) return;
       setChats({
         notes: { documents: notes.documents, turns: notes.turns, decks: notes.decks ?? [], selectedDocIds: [], question: '' },
-        faq: { documents: faq.documents, turns: faq.turns, decks: faq.decks ?? [], selectedDocIds: [], question: '' },
       });
       if (saved) {
         setResume(saved.text);
@@ -313,7 +310,9 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   }, [reload]);
 
   useEffect(() => {
-    if (turnCount) threadEnd.current?.scrollIntoView({ block: 'nearest' });
+    const el = threadRef.current;
+    if (!el || !turnCount) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [turnCount]);
 
   function toggleTheme() {
@@ -327,7 +326,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  function updateChat(key: ChatSection, update: (previous: ChatState[ChatSection]) => ChatState[ChatSection]) {
+  function updateChat(key: ActiveChatSection, update: (previous: ChatState[ActiveChatSection]) => ChatState[ActiveChatSection]) {
     setChats((previous) => ({ ...previous, [key]: update(previous[key]) }));
   }
 
@@ -360,7 +359,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         setResume(saved.text);
         setResumeName(saved.name);
         setNotice('resume', formatOcrNotice(saved.ocr));
-      } else if (target !== 'history') {
+      } else if (target !== 'history' && target !== 'editor') {
         const document = await requestJson<SavedDocument & { ocr?: OcrReport }>('/api/pdf', options);
         const ocrNotice = formatOcrNotice(document.ocr);
         const { ocr: _ocr, ...savedDoc } = document;
@@ -374,7 +373,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  async function reindex(target: ChatSection, doc: SavedDocument) {
+  async function reindex(target: ActiveChatSection, doc: SavedDocument) {
     if (reindexingId || loading) return;
     setReindexingId(doc.id);
     setError(target);
@@ -394,7 +393,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  async function ask(target: ChatSection, question: string) {
+  async function ask(target: ActiveChatSection, question: string) {
     const value = question.trim();
     const chatState = chats[target];
     if (!value || !chatState.documents.length || busy) return;
@@ -478,7 +477,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  async function clear(target: ChatSection) {
+  async function clear(target: ActiveChatSection) {
     setError(target);
     setBusy(target);
     try {
@@ -491,7 +490,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  async function remove(target: ChatSection, document: SavedDocument) {
+  async function remove(target: ActiveChatSection, document: SavedDocument) {
     setError(target);
     setLoading(target);
     try {
@@ -508,7 +507,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  async function renameDocument(target: ChatSection, docId: string) {
+  async function renameDocument(target: ActiveChatSection, docId: string) {
     const trimmed = renameDocValue.trim().slice(0, 250);
     if (!trimmed) return;
     setError(target);
@@ -574,14 +573,14 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  function handleDrop(event: DragEvent<HTMLButtonElement>, target: ChatSection) {
+  function handleDrop(event: DragEvent<HTMLButtonElement>, target: ActiveChatSection) {
     event.preventDefault();
     setDragging(false);
     const file = event.dataTransfer.files?.[0];
     if (file) void upload(file, target);
   }
 
-  function toggleDocFilter(target: ChatSection, id: string) {
+  function toggleDocFilter(target: ActiveChatSection, id: string) {
     updateChat(target, (chat) => {
       const exists = chat.selectedDocIds.includes(id);
       return {
@@ -598,7 +597,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }).catch(() => {});
   }
 
-  async function saveTurnToHistory(target: ChatSection, id: string, question: string, answer: Answer) {
+  async function saveTurnToHistory(target: ActiveChatSection, id: string, question: string, answer: Answer) {
     setError(target);
     try {
       const citationLines = answer.citations.length
@@ -611,7 +610,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           kind: 'note',
           title: question.slice(0, 120),
           content: answer.text + citationLines,
-          metadata: { sourceWorkspace: target === 'faq' ? 'College FAQ' : 'Notes chat' },
+          metadata: { sourceWorkspace: 'Notes chat' },
         }),
       });
       if (!response.ok) {
@@ -666,7 +665,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           useRag: ragEnabled ? true : undefined,
           workspaceSummary: {
             notesDocs: chats.notes.documents.map((d) => d.name),
-            faqDocs: chats.faq.documents.map((d) => d.name),
             hasSavedResume: Boolean(resumeName),
           },
         }),
@@ -686,7 +684,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         cvFileName?: string;
         download?: 'pdf' | 'docx' | 'tex' | 'overleaf';
         saveToHistory?: boolean;
-        navigate?: 'notes' | 'faq' | 'resume' | 'history' | 'study';
+        navigate?: 'notes' | 'resume' | 'history' | 'study';
         warnings?: string[];
         sources?: AssistantSourceItem[];
       };
@@ -803,7 +801,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
       if (data.navigate) {
         if (data.navigate === 'study') {
-          setSection((prev) => (prev === 'faq' ? 'faq' : 'notes'));
+          setSection('notes');
           setSubTab('study');
           actions.push('Opened Study tools');
         } else {
@@ -840,7 +838,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, target: ChatSection) {
+  function onComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>, target: ActiveChatSection) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (activeChat && activeChat.question.trim() && activeChat.documents.length && !busy) {
@@ -914,20 +912,22 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
         <PdfPreview target={preview} onClose={() => setPreview(null)} />
 
-        <div className="main-content">
+        <div className={section === 'history' ? 'main-content' : 'main-content editor-mode'}>
           {signOutError && <p className="error" role="alert">{signOutError}</p>}
-          <section className="hero" aria-labelledby="workspace-heading">
-            <div className="hero-copy">
-              <div className="hero-icon"><CurrentIcon size={22} /></div>
-              <h1 id="workspace-heading">{current.title}</h1>
-              <p>{current.description}</p>
-            </div>
-            <div className="hero-art" aria-hidden="true">
-              <div className="paper rear" />
-              <div className="paper front"><CurrentIcon size={37} strokeWidth={1.25} /><i /><i /><i /></div>
-              <Sparkles className="art-sparkle" size={31} strokeWidth={1.4} />
-            </div>
-          </section>
+          {section === 'history' && (
+            <section className="hero" aria-labelledby="workspace-heading">
+              <div className="hero-copy">
+                <div className="hero-icon"><CurrentIcon size={22} /></div>
+                <h1 id="workspace-heading">{current.title}</h1>
+                <p>{current.description}</p>
+              </div>
+              <div className="hero-art" aria-hidden="true">
+                <div className="paper rear" />
+                <div className="paper front"><CurrentIcon size={37} strokeWidth={1.25} /><i /><i /><i /></div>
+                <Sparkles className="art-sparkle" size={31} strokeWidth={1.4} />
+              </div>
+            </section>
+          )}
 
           {!ready ? (
             <div className="card resume-card resume-body">
@@ -942,76 +942,117 @@ export function Workspace({ name, email }: { name: string; email: string }) {
             </div>
           ) : section === 'history' ? (
             <HistoryPanel
-              onOpenWorkspace={(target, openStudy) => {
-                setSection(target);
+              onOpenWorkspace={(_target, openStudy) => {
+                setSection('notes');
                 setSubTab(openStudy ? 'study' : 'chat');
               }}
             />
+          ) : section === 'editor' ? (
+            <CvEditorPanel
+              resume={resume}
+              resumeName={resumeName}
+              onResumeUploaded={(uploadedName, uploadedText) => {
+                setResumeName(uploadedName);
+                setResume(uploadedText);
+                setResumeEdited(false);
+              }}
+              style={cvStyle}
+              onStyleChange={setCvStyle}
+              tailored={tailored}
+              onTailoredChange={setTailored}
+              cvFileName={cvFileName}
+              onCvFileNameChange={setCvFileName}
+              savedHistory={savedHistory}
+              onSavedHistoryChange={setSavedHistory}
+              texSource={texSource}
+              onTexSourceChange={setTexSource}
+              onTexNameChange={setTexName}
+              assistantMessages={assistantMessages}
+              assistantBusy={assistantBusy}
+              undoCount={cvUndoStack.length}
+              ragEnabled={ragEnabled}
+              onToggleRag={() => setRagEnabled((prev) => !prev)}
+              onAssistantSend={(text) => void runAssistant(text)}
+              onAssistantUndo={handleUndoAssistant}
+              onAssistantClear={() => setAssistantMessages([])}
+            />
           ) : section !== 'resume' && activeChat && chatMode ? (
-            <div className="workspace-grid">
-              <section className="card conversation" aria-labelledby="conversation-title">
-                <div className="card-header">
-                  <div className="subtabs" role="tablist" aria-label="Workspace mode">
+            <section className="card cv-studio-card notes-studio-card" aria-labelledby="conversation-title">
+              <div className="cv-studio-topbar studio-dark-bar">
+                <div className="cv-studio-inputs">
+                  <div className="overleaf-file-tab">
+                    <BookOpen size={14} />
+                    <span id="conversation-title">Notes chat</span>
+                    <span className="ov-page-pill">{activeChat.documents.length} PDF{activeChat.documents.length === 1 ? '' : 's'}</span>
+                  </div>
+                  <div className="overleaf-mode-switch" role="tablist" aria-label="Workspace mode">
                     <button
                       type="button"
                       role="tab"
                       aria-selected={subTab === 'chat'}
-                      className={subTab === 'chat' ? 'subtab active' : 'subtab'}
+                      className={subTab === 'chat' ? 'ov-mode active' : 'ov-mode'}
                       onClick={() => setSubTab('chat')}
                     >
-                      <Quote size={15} /> <span id="conversation-title">Chat</span>
+                      <Quote size={13} /> Chat
                     </button>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={subTab === 'study'}
-                      className={subTab === 'study' ? 'subtab active' : 'subtab'}
+                      className={subTab === 'study' ? 'ov-mode active' : 'ov-mode'}
                       onClick={() => setSubTab('study')}
                     >
-                      <Layers size={15} /> Study tools {activeChat.decks.length > 0 && <span className="count">{activeChat.decks.length}</span>}
+                      <Layers size={13} /> Study {activeChat.decks.length > 0 && `(${activeChat.decks.length})`}
                     </button>
                   </div>
+                </div>
+                <div className="cv-studio-file-actions">
                   {subTab === 'chat' && turnCount > 0 && (
-                    <div className="header-actions">
+                    <>
                       <button
                         type="button"
-                        className="icon-button"
+                        className="ov-bar-btn"
                         title="Export chat as Markdown"
                         aria-label="Export chat as Markdown"
                         onClick={() => exportConversationMarkdown(chatMode.label, activeChat.turns)}
                       >
-                        <Download size={16} />
+                        <Download size={13} /> Export
                       </button>
                       <button
                         type="button"
-                        className="icon-button"
+                        className="ov-bar-btn danger"
                         title="Clear conversation"
                         aria-label="Clear conversation"
                         disabled={!!busy}
                         onClick={() => void clear(section)}
                       >
-                        <Trash2 size={16} />
+                        <Trash2 size={13} /> Clear
                       </button>
-                    </div>
+                    </>
                   )}
                 </div>
+              </div>
 
-                {subTab === 'study' ? (
-                  <StudyPanel
-                    workspace={section}
-                    documents={activeChat.documents}
-                    selectedDocIds={activeChat.selectedDocIds}
-                    decks={activeChat.decks}
-                    onDeckCreated={(deck) => updateChat(section, (chat) => ({ ...chat, decks: [deck, ...chat.decks] }))}
-                    onDeckDeleted={(id) => updateChat(section, (chat) => ({ ...chat, decks: chat.decks.filter((deck) => deck.id !== id) }))}
-                    onPreviewCitation={(citation) => {
-                      const doc = activeChat.documents.find(({ id }) => id === citation.documentId);
-                      if (doc?.hasPdf) setPreview({ documentId: doc.id, name: doc.name, page: citation.page });
-                    }}
-                  />
-                ) : (
-                  <>
-                    <div className="thread" aria-live="polite">
+              <div className="notes-studio-split">
+                <div className="notes-main-pane">
+                  {subTab === 'study' ? (
+                    <div className="notes-study-scroll">
+                      <StudyPanel
+                        workspace={section}
+                        documents={activeChat.documents}
+                        selectedDocIds={activeChat.selectedDocIds}
+                        decks={activeChat.decks}
+                        onDeckCreated={(deck) => updateChat(section, (chat) => ({ ...chat, decks: [deck, ...chat.decks] }))}
+                        onDeckDeleted={(id) => updateChat(section, (chat) => ({ ...chat, decks: chat.decks.filter((deck) => deck.id !== id) }))}
+                        onPreviewCitation={(citation) => {
+                          const doc = activeChat.documents.find(({ id }) => id === citation.documentId);
+                          if (doc?.hasPdf) setPreview({ documentId: doc.id, name: doc.name, page: citation.page });
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="thread notes-thread" ref={threadRef} aria-live="polite">
                       {!turnCount && (
                         <div className="welcome">
                           <div className="welcome-icon"><Sparkles size={24} /></div>
@@ -1119,47 +1160,52 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                           </div>
                         );
                       })}
-                      <div ref={threadEnd} />
-                    </div>
-                    {errors[section] && <p className="error workspace-error" role="alert">{errors[section]}</p>}
-                    {activeChat.selectedDocIds.length > 0 && (
-                      <div className="filter-banner">
-                        <span>Searching {activeChat.selectedDocIds.length} selected source{activeChat.selectedDocIds.length === 1 ? '' : 's'}</span>
-                        <button type="button" className="link-button" onClick={() => updateChat(section, (chat) => ({ ...chat, selectedDocIds: [] }))}>
-                          Search all
-                        </button>
                       </div>
-                    )}
-                    <form className="composer" onSubmit={(event) => { event.preventDefault(); void ask(section, activeChat.question); }}>
-                      <textarea
-                        ref={composerRef}
-                        rows={1}
-                        aria-label="Question"
-                        placeholder="Ask a question… (Enter to send, Shift+Enter for new line)"
-                        maxLength={700}
-                        value={activeChat.question}
-                        onKeyDown={(event) => onComposerKeyDown(event, section)}
-                        onChange={(event) => updateChat(section, (chat) => ({ ...chat, question: event.target.value }))}
-                      />
-                      <button
-                        className="send"
-                        type="submit"
-                        aria-label="Send question"
-                        disabled={!!busy || !activeChat.question.trim() || !activeChat.documents.length}
-                      >
-                        <ArrowUp size={20} />
-                      </button>
-                    </form>
-                  </>
-                )}
-              </section>
-
-              <aside className="card library" aria-labelledby="sources-title">
-                <div className="card-header">
-                  <div className="section-title"><LibraryBig size={17} /><h2 id="sources-title">Sources</h2></div>
-                  <span className="count">{activeChat.documents.length}</span>
+                      {errors[section] && <p className="error workspace-error" role="alert">{errors[section]}</p>}
+                      {activeChat.selectedDocIds.length > 0 && (
+                        <div className="filter-banner">
+                          <span>Searching {activeChat.selectedDocIds.length} selected source{activeChat.selectedDocIds.length === 1 ? '' : 's'}</span>
+                          <button type="button" className="link-button" onClick={() => updateChat(section, (chat) => ({ ...chat, selectedDocIds: [] }))}>
+                            Search all
+                          </button>
+                        </div>
+                      )}
+                      <div className="notes-composer-dock">
+                        <form className="composer notes-composer" onSubmit={(event) => { event.preventDefault(); void ask(section, activeChat.question); }}>
+                          <textarea
+                            ref={composerRef}
+                            rows={1}
+                            aria-label="Question"
+                            placeholder="Ask a question about your PDFs… (Ctrl+K to focus)"
+                            maxLength={700}
+                            value={activeChat.question}
+                            onKeyDown={(event) => onComposerKeyDown(event, section)}
+                            onChange={(event) => updateChat(section, (chat) => ({ ...chat, question: event.target.value }))}
+                          />
+                          <button
+                            className="send"
+                            type="submit"
+                            aria-label="Send question"
+                            disabled={!!busy || !activeChat.question.trim() || !activeChat.documents.length}
+                          >
+                            <ArrowUp size={18} />
+                          </button>
+                        </form>
+                        <span className="assistant-hint">Enter to send · Shift+Enter for new line</span>
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div className="library-body">
+
+                <aside className="notes-sources-pane" aria-labelledby="sources-title">
+                  <div className="overleaf-left-header">
+                    <div className="overleaf-file-tab">
+                      <LibraryBig size={14} />
+                      <span id="sources-title">Sources</span>
+                    </div>
+                    <span className="ov-page-pill">{activeChat.documents.length}</span>
+                  </div>
+                  <div className="library-body notes-sources-scroll">
                   <input
                     type="file"
                     accept="application/pdf,.pdf"
@@ -1304,13 +1350,12 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                     <CircleHelp size={16} />
                     {activeChat.documents.length > 0
                       ? 'Checkboxes scope questions & flashcards to specific PDFs.'
-                      : section === 'faq'
-                        ? 'Use official campus PDFs for questions about your college.'
-                        : 'Questions use the PDFs you add to this workspace.'}
+                      : 'Questions use the PDFs you add to this workspace.'}
                   </p>
-                </div>
-              </aside>
-            </div>
+                  </div>
+                </aside>
+              </div>
+            </section>
           ) : (
             <ResumePanel
               resume={resume}

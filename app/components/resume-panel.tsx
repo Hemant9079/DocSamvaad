@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
 import {
   ArrowDownToLine, ArrowRight, Bookmark, BriefcaseBusiness, Check, Clock, Copy,
-  Download, ExternalLink, Eye, FileCode2, FileText, Lock, Palette, Play, Plus, RotateCcw, Sparkles, Trash2, X,
+  Download, ExternalLink, FileCode2, FileText, Lock, Palette, Play, Plus, RotateCcw, Sparkles, Trash2, X,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
 import type { DiffLine } from '@/lib/latex';
@@ -13,11 +12,12 @@ import {
   parseResumeTextFallback, planSkillPlacements, renderResumeLatex, structuredResumeToPlainText,
 } from '@/lib/resume-document';
 import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
-import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
+import { downloadResumeDocx, downloadResumePdf, emphasizeEducationMetrics } from '@/lib/resume-export';
 import { compareResume, safeFileSlug } from '@/lib/study';
 import type { ResumeComparison, ResumeReview } from '@/lib/study';
 import { AiAssistantPanel } from './ai-assistant';
 import type { AssistantChatMessage, TailoredLatexResponse } from './ai-assistant';
+import { ScaledPaperPreview } from './scaled-paper-preview';
 import type { Dispatch, SetStateAction } from 'react';
 
 type MatchSnapshot = {
@@ -90,24 +90,41 @@ function openInOverleaf(latex: string, filename = 'resume.tex') {
   form.remove();
 }
 
-function ResumeLivePreview({ data, style }: { data: StructuredResume; style: ResumeStyle }) {
+export function ResumeLivePreview({
+  data,
+  style,
+  paperMode = false,
+}: {
+  data: StructuredResume;
+  style: ResumeStyle;
+  paperMode?: boolean;
+}) {
   const compact = style.spacing === 'compact';
   const linkColor = style.linkColor ?? style.accentColor;
   const fontStack = style.fontFamily === 'sans'
     ? 'Inter, "Segoe UI", Arial, sans-serif'
     : 'Georgia, "Times New Roman", serif';
+  const paperW = style.pageSize === 'letter' ? 816 : 794;
+  const paperH = style.pageSize === 'letter' ? 1056 : 1123;
+  const ptToPx = 4 / 3;
+  const padX = Math.round((style.marginX ?? 43.2) * ptToPx);
+  const padTop = Math.round((style.marginTop ?? 28.2) * ptToPx * (compact ? 0.9 : 1));
+  const padBottom = compact ? 30 : 38;
+  const basePt = style.fontSize === '9pt' ? 9 : style.fontSize === '11pt' ? 11 : 10;
+  const fontPx = Number((basePt * (compact ? 0.94 : 0.996) * ptToPx).toFixed(2));
   const leftContacts = data.contacts.filter((_, i) => i % 2 === 0);
   const rightContacts = data.contacts.filter((_, i) => i % 2 === 1);
   const contactRows = Math.max(leftContacts.length, rightContacts.length);
 
   return (
     <div
-      className="cv-preview-sheet"
+      className={paperMode ? 'cv-preview-sheet paper-mode' : 'cv-preview-sheet'}
       style={{
         fontFamily: fontStack,
-        fontSize: style.fontSize === '9pt' ? '11.5px' : style.fontSize === '11pt' ? '13.5px' : '12.5px',
-        padding: compact ? '26px 38px' : '36px 52px',
-        lineHeight: compact ? 1.24 : 1.38,
+        fontSize: `${fontPx}px`,
+        padding: `${padTop}px ${padX}px ${padBottom}px`,
+        lineHeight: compact ? 1.2 : 1.3,
+        ...(paperMode ? { width: `${paperW}px`, minHeight: `${paperH}px` } : {}),
       }}
     >
       <div
@@ -115,7 +132,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
         style={{
           color: style.accentColor,
           textAlign: style.headerAlign,
-          fontSize: compact ? '26px' : '30px',
+          fontSize: `${Math.round(24.8 * (compact ? 0.96 : 1) * ptToPx)}px`,
         }}
       >
         {data.name}
@@ -166,7 +183,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
       )}
 
       {data.sections.map((section, sIdx) => (
-        <div key={sIdx} className="cv-preview-section" style={{ marginTop: compact ? '10px' : '14px' }}>
+        <div key={sIdx} className="cv-preview-section" style={{ marginTop: compact ? '9px' : '13px' }}>
           <div className="cv-preview-heading" style={{ color: style.accentColor, borderColor: style.accentColor }}>
             {section.heading}
           </div>
@@ -184,8 +201,9 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
           ) : (
             section.entries.map((rawEntry, eIdx) => {
               const entry = normalizeEntryLayout(rawEntry, section.heading);
+              const isEducationEntry = /education|academic/i.test(section.heading) || Boolean(entry.location && entry.subtitle);
               return (
-              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '3px' : '7px' }}>
+              <div key={eIdx} className="cv-preview-entry" style={{ marginTop: compact ? '3px' : '6px' }}>
                 <div className="cv-preview-entry-top">
                   <span>
                     <strong style={{ color: style.accentColor }}>{entry.title}</strong>
@@ -197,13 +215,15 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
                     ))}
                   </span>
                   <span className="cv-right">
-                    {entry.location && entry.subtitle ? entry.location : entry.date}
+                    {isEducationEntry ? entry.location : entry.date}
                   </span>
                 </div>
                 {entry.subtitle && (
-                  <div className="cv-preview-entry-sub" style={{ fontStyle: entry.location ? 'normal' : 'italic' }}>
-                    <span>{entry.subtitle}</span>
-                    {entry.location && entry.date && <span className="cv-right">{entry.date}</span>}
+                  <div className="cv-preview-entry-sub" style={{ fontStyle: isEducationEntry ? 'normal' : 'italic' }}>
+                    <span>
+                      {isEducationEntry ? renderRichText(emphasizeEducationMetrics(entry.subtitle)) : entry.subtitle}
+                    </span>
+                    {isEducationEntry && entry.date && <span className="cv-right">{entry.date}</span>}
                   </div>
                 )}
                 {(entry.bullets.length > 0 || entry.techStack) && (
@@ -293,6 +313,9 @@ export function ResumePanel({
 }) {
   const resumeInput = useRef<HTMLInputElement>(null);
   const texInput = useRef<HTMLInputElement>(null);
+  const texAreaRef = useRef<HTMLTextAreaElement>(null);
+  const texGutterRef = useRef<HTMLDivElement>(null);
+  const [leftTab, setLeftTab] = useState<'inputs' | 'match' | 'code' | 'agent'>('inputs');
   const [match, setMatch] = useState<ResumeComparison | null>(null);
   const [history, setHistory] = useState<MatchSnapshot[]>([]);
   const [review, setReview] = useState<ResumeReview | null>(null);
@@ -306,9 +329,6 @@ export function ResumePanel({
   const [tailoring, setTailoring] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
   const [tailorError, setTailorError] = useState('');
-  const [showPreview, setShowPreview] = useState(true);
-  const [showEditor, setShowEditor] = useState(false);
-  const [showAi, setShowAi] = useState(true);
   const [showDiff, setShowDiff] = useState(false);
   const [texDraft, setTexDraft] = useState('');
   const [texDirty, setTexDirty] = useState(false);
@@ -357,24 +377,6 @@ export function ResumePanel({
     }
   }, [currentLatex, texDirty]);
 
-  function togglePane(pane: 'preview' | 'editor' | 'ai') {
-    const nextPreview = pane === 'preview' ? !showPreview : showPreview;
-    const nextEditor = pane === 'editor' ? !showEditor : showEditor;
-    const nextAi = pane === 'ai' ? !showAi : showAi;
-    if (!nextPreview && !nextEditor && !nextAi) return;
-    setShowPreview(nextPreview);
-    setShowEditor(nextEditor);
-    setShowAi(nextAi);
-    setShowDiff(false);
-  }
-
-  function applyLayoutPreset(preview: boolean, editor: boolean, ai: boolean) {
-    setShowPreview(preview);
-    setShowEditor(editor);
-    setShowAi(ai);
-    setShowDiff(false);
-  }
-
   function runLatexDraft() {
     if (!tailored || !texDraft.trim()) return;
     setTexRunNotice('');
@@ -418,7 +420,7 @@ export function ResumePanel({
       setTexRunNotice('Saved raw .tex (no structured CV sections detected for preview).');
     }
     setSavedHistory(false);
-    if (!showPreview) setShowPreview(true);
+    setShowDiff(false);
   }
 
   async function importTexFile(file: File | undefined) {
@@ -445,8 +447,7 @@ export function ResumePanel({
     }
   }
 
-  function submitMatch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function runCompare() {
     if (!canCompare) return;
     const result = compareResume(effectiveResumeText, description);
     setMatch(result);
@@ -455,6 +456,8 @@ export function ResumePanel({
     setTailored(null);
     setTailorError('');
     setSelectedKeywords([]);
+    setLeftTab('match');
+    setShowDiff(false);
 
     const roleHint = description.trim().split(/\r?\n/)[0]?.slice(0, 60) || 'Job description';
     const snapshot: MatchSnapshot = {
@@ -474,6 +477,7 @@ export function ResumePanel({
     if (reviewing || !canCompare) return;
     setReviewing(true);
     setReviewError('');
+    setLeftTab('match');
     try {
       const response = await fetch('/api/resume/review', {
         method: 'POST',
@@ -541,13 +545,11 @@ export function ResumePanel({
       setTexDirty(false);
       setTexRunNotice('');
       if (data.resumeData) {
-        setShowPreview(true);
         setShowDiff(false);
       } else if (data.diff.length) {
         setShowDiff(true);
-        setShowEditor(false);
       } else {
-        setShowEditor(true);
+        setLeftTab('code');
         setShowDiff(false);
       }
     } catch (err) {
@@ -654,706 +656,691 @@ export function ResumePanel({
   })();
   const plannedPlacements = selectedKeywords.length ? planSkillPlacements(existingSkillCategories, selectedKeywords) : [];
   const changedLines = tailored?.diff.filter((line) => line.type !== 'same').length ?? 0;
+  const texLineCount = Math.max(1, texDraft.split('\n').length);
+  const slug = safeFileSlug(cvFileName, 'tailored-resume');
+  const diffNode = showDiff && tailored?.diff.length ? (
+    <pre className="latex-diff studio-diff">
+      {changedLines === 0 ? (
+        <div className="diff-line same">No lines changed.</div>
+      ) : (
+        tailored.diff.map((line, idx) => (
+          <div key={idx} className={`diff-line ${line.type}`}>
+            <span>{line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}</span>
+            <code>{line.text || ' '}</code>
+          </div>
+        ))
+      )}
+    </pre>
+  ) : (tailored && !tailored.resumeData ? (
+    <pre className="code-block latex-code studio-raw-tex"><code>{currentLatex}</code></pre>
+  ) : undefined);
 
   return (
-    <form className="card resume-card" onSubmit={submitMatch}>
-      <div className="card-header">
-        <div className="section-title">
-          <BriefcaseBusiness size={17} />
-          <h2>Compare resume and job</h2>
+    <section className="card cv-studio-card matcher-studio-card" aria-labelledby="matcher-heading">
+      <div className="cv-studio-topbar studio-dark-bar">
+        <div className="cv-studio-inputs">
+          <input
+            type="file"
+            accept="application/pdf,.pdf"
+            ref={resumeInput}
+            hidden
+            onChange={(event) => {
+              onUpload(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
+          <input
+            type="file"
+            accept=".tex,text/x-tex,text/plain"
+            ref={texInput}
+            hidden
+            onChange={(event) => {
+              void importTexFile(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
+          <button type="button" className="ov-bar-btn" disabled={loading} onClick={() => resumeInput.current?.click()}>
+            <ArrowDownToLine size={13} /> {loading ? 'Reading PDF…' : resumeName ? 'Replace PDF' : 'Import PDF'}
+          </button>
+          <button
+            type="button"
+            className={texSource ? 'ov-bar-btn active' : 'ov-bar-btn'}
+            onClick={() => texInput.current?.click()}
+          >
+            <FileCode2 size={13} /> {texName ? 'Replace .tex' : 'Import .tex'}
+          </button>
+          {match?.percent !== null && match?.percent !== undefined && (
+            <span className="ov-page-pill match-pill">
+              {tailored?.afterPercent !== null && tailored?.afterPercent !== undefined
+                ? `${match.percent}% → ${tailored.afterPercent}%`
+                : `${match.percent}% match`}
+            </span>
+          )}
+          {texSource && !match && <span className="ov-page-pill">Exact .tex locked</span>}
         </div>
-        <span className="count">{texSource ? 'Exact .tex locked' : 'Weighted match'}</span>
-      </div>
-      <div className="resume-body">
-        <div className="resume-fields">
-          <div className="field">
-            <label htmlFor="resume">Your resume</label>
-            <div className="resume-import-row">
-              <input
-                type="file"
-                accept="application/pdf,.pdf"
-                ref={resumeInput}
-                hidden
-                onChange={(event) => {
-                  onUpload(event.target.files?.[0]);
-                  event.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                className="sample inline-btn"
-                disabled={loading}
-                onClick={() => resumeInput.current?.click()}
-              >
-                <ArrowDownToLine size={15} />
-                {loading ? 'Reading PDF…' : resumeName || 'Import PDF'}
-              </button>
 
-              <input
-                type="file"
-                accept=".tex,text/x-tex,text/plain"
-                ref={texInput}
-                hidden
-                onChange={(event) => {
-                  void importTexFile(event.target.files?.[0]);
-                  event.target.value = '';
-                }}
-              />
+        <div className="cv-studio-file-actions">
+          {tailored && (
+            <input
+              id="cv-file-name"
+              type="text"
+              className="studio-name-input dark"
+              aria-label="CV file name"
+              title={cvFileName || 'CV file name'}
+              maxLength={140}
+              placeholder="File name…"
+              value={cvFileName}
+              onChange={(event) => {
+                setCvFileName(event.target.value);
+                setSavedHistory(false);
+              }}
+            />
+          )}
+          <button
+            type="button"
+            className="overleaf-recompile-btn"
+            disabled={!canCompare || loading}
+            onClick={runCompare}
+          >
+            <ArrowRight size={13} /> Compare
+          </button>
+          <button
+            type="button"
+            className="ov-bar-btn"
+            disabled={!canCompare || loading || reviewing}
+            onClick={() => void runAiReview()}
+          >
+            <Sparkles size={13} /> {reviewing ? 'Reviewing…' : 'AI review'}
+          </button>
+        </div>
+      </div>
+
+      <div className="overleaf-split">
+        {/* LEFT PANE: Inputs / Match & Tailor / Code / Agent */}
+        <div className="overleaf-left">
+          <div className="overleaf-left-header">
+            <div className="overleaf-file-tab">
+              <BriefcaseBusiness size={14} />
+              <span id="matcher-heading">Matcher</span>
+            </div>
+            <div className="overleaf-mode-switch" role="tablist" aria-label="Resume matcher panel">
               <button
                 type="button"
-                className={texSource ? 'sample inline-btn tex-loaded' : 'sample inline-btn'}
-                onClick={() => texInput.current?.click()}
+                role="tab"
+                aria-selected={leftTab === 'inputs'}
+                className={leftTab === 'inputs' ? 'ov-mode active' : 'ov-mode'}
+                onClick={() => setLeftTab('inputs')}
               >
-                <FileCode2 size={15} />
-                {texName || 'Import .tex (Overleaf)'}
+                Inputs
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === 'match'}
+                className={leftTab === 'match' ? 'ov-mode active' : 'ov-mode'}
+                onClick={() => setLeftTab('match')}
+              >
+                Match{match?.missing.length ? ` (${match.missing.length})` : ''}
+              </button>
+              {tailored && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={leftTab === 'code'}
+                  className={leftTab === 'code' ? 'ov-mode active' : 'ov-mode'}
+                  onClick={() => setLeftTab('code')}
+                >
+                  Code{texDirty ? ' •' : ''}
+                </button>
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === 'agent'}
+                className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
+                onClick={() => setLeftTab('agent')}
+              >
+                <Sparkles size={12} /> Agent
               </button>
             </div>
+          </div>
 
-            {texSource && (
-              <div className="tex-lock-banner">
-                <span><Lock size={13} /> Exact layout locked from <strong>{texName}</strong> (preamble, font size &amp; margins stay untouched)</span>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="Remove imported .tex file"
-                  title="Remove .tex file"
-                  onClick={() => { setTexSource(''); setTexName(''); setTailored(null); setMatch(null); }}
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            )}
+          {leftTab === 'inputs' ? (
+            <div className="matcher-left-scroll">
+              {texSource && (
+                <div className="tex-lock-banner">
+                  <span><Lock size={13} /> Layout locked from <strong>{texName}</strong></span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Remove imported .tex file"
+                    title="Remove .tex file"
+                    onClick={() => { setTexSource(''); setTexName(''); setTailored(null); setMatch(null); }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
 
-            {resumeName && !texSource && (
-              <div className="resume-actions">
-                <a className="source-link" href="/api/resume?pdf">Download saved PDF</a>
-                <button
-                  type="button"
-                  className="icon-button"
-                  disabled={loading}
-                  aria-label="Remove saved resume"
-                  title="Remove saved resume"
-                  onClick={() => {
-                    onRemoveResume();
+              <div className="matcher-input-card">
+                <div className="matcher-input-head">
+                  <label htmlFor="resume">Your resume</label>
+                  {resumeName && !texSource && (
+                    <div className="resume-actions">
+                      <a className="source-link" href="/api/resume?pdf">Saved PDF</a>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={loading}
+                        aria-label="Remove saved resume"
+                        title="Remove saved resume"
+                        onClick={() => {
+                          onRemoveResume();
+                          setMatch(null);
+                          setReview(null);
+                          setTailored(null);
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <textarea
+                  id="resume"
+                  placeholder="Import a PDF/.tex above, or paste your resume text here (saved locally)…"
+                  maxLength={50_000}
+                  value={texSource || resume}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (texSource) setTexSource(value);
+                    else {
+                      onResumeChange(value);
+                      if (resumeName) setResumeEdited(true);
+                    }
                     setMatch(null);
                     setReview(null);
                     setTailored(null);
                   }}
-                >
-                  <Trash2 size={16} />
-                </button>
+                />
+                {notice && <p className="notice" role="status">{notice}</p>}
+                {texError && <p role="alert" className="error">{texError}</p>}
+                {error && <p role="alert" className="error">{error}</p>}
               </div>
-            )}
 
-            <textarea
-              id="resume"
-              placeholder="Or paste your resume text here (saved locally in this browser)…"
-              maxLength={50_000}
-              value={texSource || resume}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (texSource) setTexSource(value);
-                else {
-                  onResumeChange(value);
-                  if (resumeName) setResumeEdited(true);
-                }
-                setMatch(null);
-                setReview(null);
-                setTailored(null);
-              }}
-            />
-            {notice && <p className="notice" role="status">{notice}</p>}
-            {texError && <p role="alert" className="error">{texError}</p>}
-            {error && <p role="alert" className="error">{error}</p>}
-          </div>
+              <div className="matcher-input-card">
+                <div className="matcher-input-head">
+                  <label htmlFor="job">Job description</label>
+                  <small>{description.length ? `${description.length} chars` : 'Offline compare'}</small>
+                </div>
+                <textarea
+                  id="job"
+                  placeholder="Paste the role, required skills, and nice-to-have sections…"
+                  maxLength={25_000}
+                  value={description}
+                  onChange={(event) => {
+                    setDescription(event.target.value);
+                    setMatch(null);
+                    setReview(null);
+                    setTailored(null);
+                  }}
+                />
+              </div>
 
-          <div className="field">
-            <label htmlFor="job">Job description</label>
-            <textarea
-              id="job"
-              placeholder="Paste the role, required skills, and nice-to-have sections (stays in your browser unless you run AI Review or Tailor CV)…"
-              maxLength={25_000}
-              value={description}
-              onChange={(event) => {
-                setDescription(event.target.value);
-                setMatch(null);
-                setReview(null);
-                setTailored(null);
-              }}
-            />
-          </div>
-        </div>
+              <p className="matcher-hint">
+                Offline comparison runs 100% in your browser. Click <strong>Compare</strong> to detect missing skills, then tailor and export matching PDF, DOCX, or LaTeX.
+              </p>
+            </div>
+          ) : leftTab === 'match' ? (
+            <div className="matcher-left-scroll">
+              {reviewError && <p role="alert" className="error">{reviewError}</p>}
+              {tailorError && <p role="alert" className="error">{tailorError}</p>}
 
-        <div className="resume-submit-row">
-          <button type="submit" className="primary" disabled={!canCompare || loading}>
-            Compare offline <ArrowRight size={17} />
-          </button>
-          <button
-            type="button"
-            className="sample inline-btn"
-            disabled={!canCompare || loading || reviewing}
-            onClick={() => void runAiReview()}
-          >
-            <Sparkles size={16} /> {reviewing ? 'Reviewing with Gemini…' : 'AI review (uses Gemini)'}
-          </button>
-        </div>
-        <p className="privacy-hint">
-          Offline comparison runs 100% in your browser. Tailor missing keywords and export matching <strong>PDF</strong>, <strong>DOCX</strong>, <strong>.tex</strong>, or open in <strong>Overleaf</strong>.
-        </p>
+              {!match && !review && (
+                <div className="matcher-empty-box">
+                  <BriefcaseBusiness size={26} strokeWidth={1.5} />
+                  <h4>Ready to compare</h4>
+                  <p>Paste your resume and job description in <strong>Inputs</strong>, then click <strong>Compare</strong> in the top bar.</p>
+                  <div className="resume-submit-row">
+                    <button type="button" className="sample inline-btn" onClick={() => setLeftTab('inputs')}>
+                      Go to Inputs
+                    </button>
+                    {canCompare && (
+                      <button type="button" className="primary" onClick={runCompare}>
+                        Compare now <ArrowRight size={15} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
-        {reviewError && <p role="alert" className="error">{reviewError}</p>}
+              {match && (
+                <div className="match matcher-match-box" aria-live="polite">
+                  <div className="match-header">
+                    <h3>{match.percent === null ? 'Add more detail to the job description' : `${match.percent}% weighted skill overlap`}</h3>
+                    {match.percent !== null && (
+                      <div className="progress-track" role="progressbar" aria-valuenow={match.percent} aria-valuemin={0} aria-valuemax={100}>
+                        <div className="progress-fill" style={{ width: `${match.percent}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  {match.percent !== null && (
+                    <>
+                      <div className="matcher-tag-block">
+                        <h4>Matched ({match.matched.length})</h4>
+                        <div className="tags">
+                          {match.matched.length ? match.matched.map((term) => <span key={term}>{term}</span>) : 'No matching terms found.'}
+                        </div>
+                      </div>
+                      <div className="matcher-tag-block">
+                        <h4>Missing ({match.requiredMissing.length} core, {match.preferredMissing.length} preferred)</h4>
+                        <div className="tags missing">
+                          {match.requiredMissing.map((term) => <span key={`req-${term}`}>{term}</span>)}
+                          {match.preferredMissing.map((term) => <span key={`pref-${term}`} className="preferred">{term}</span>)}
+                          {!match.missing.length && 'All selected terms are present.'}
+                        </div>
+                      </div>
+                      {(match.phrasesMatched.length > 0 || match.phrasesMissing.length > 0) && (
+                        <div className="matcher-tag-block">
+                          <h4>Multi-word skills</h4>
+                          <div className="tags">
+                            {match.phrasesMatched.map((phrase) => <span key={`pm-${phrase}`}>{phrase}</span>)}
+                            {match.phrasesMissing.map((phrase) => <span key={`px-${phrase}`} className="phrase-missing">{phrase}</span>)}
+                          </div>
+                        </div>
+                      )}
 
-        {match && (
-          <div className="match" aria-live="polite">
-            <div className="match-header">
-              <h3>{match.percent === null ? 'Add more detail to the job description' : `${match.percent}% weighted skill overlap`}</h3>
-              {match.percent !== null && (
-                <div className="progress-track" role="progressbar" aria-valuenow={match.percent} aria-valuemin={0} aria-valuemax={100}>
-                  <div className="progress-fill" style={{ width: `${match.percent}%` }} />
+                      <div className="latex-tailor">
+                        <h4><FileCode2 size={14} /> Tailor &amp; regenerate CV</h4>
+                        {!texSource && (
+                          <div className="style-toolbar" aria-label="Resume styling options">
+                            <div className="style-group">
+                              <span className="style-label"><Palette size={12} /></span>
+                              <div className="swatch-row">
+                                {ACCENT_PRESETS.map((preset) => (
+                                  <button
+                                    key={preset.value}
+                                    type="button"
+                                    title={preset.label}
+                                    aria-label={preset.label}
+                                    className={style.accentColor.toUpperCase() === preset.value ? 'color-swatch active' : 'color-swatch'}
+                                    style={{ backgroundColor: preset.value }}
+                                    onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value, linkColor: preset.value === '#483A92' ? '#2E3092' : preset.value }))}
+                                  />
+                                ))}
+                                <input
+                                  type="color"
+                                  aria-label="Custom accent color"
+                                  className="color-picker"
+                                  value={style.accentColor}
+                                  onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase(), linkColor: event.target.value.toUpperCase() }))}
+                                />
+                              </div>
+                            </div>
+                            <label className="font-size-select">
+                              <select
+                                aria-label="Font family"
+                                value={style.fontFamily}
+                                onChange={(event) => setStyle((prev) => ({ ...prev, fontFamily: event.target.value as ResumeFontFamily }))}
+                              >
+                                <option value="serif">Serif</option>
+                                <option value="sans">Sans</option>
+                              </select>
+                            </label>
+                            <label className="font-size-select">
+                              <select
+                                aria-label="Font size"
+                                value={style.fontSize}
+                                onChange={(event) => setStyle((prev) => ({ ...prev, fontSize: event.target.value as ResumeSize }))}
+                              >
+                                <option value="9pt">9pt</option>
+                                <option value="10pt">10pt</option>
+                                <option value="11pt">11pt</option>
+                              </select>
+                            </label>
+                            <label className="font-size-select">
+                              <select
+                                aria-label="Header alignment"
+                                value={style.headerAlign}
+                                onChange={(event) => setStyle((prev) => ({ ...prev, headerAlign: event.target.value as ResumeHeaderAlign }))}
+                              >
+                                <option value="left">Left</option>
+                                <option value="center">Center</option>
+                              </select>
+                            </label>
+                            <label className="font-size-select">
+                              <select
+                                aria-label="Spacing"
+                                value={style.spacing}
+                                onChange={(event) => setStyle((prev) => ({ ...prev, spacing: event.target.value as ResumeSpacing }))}
+                              >
+                                <option value="compact">Compact</option>
+                                <option value="normal">Normal</option>
+                              </select>
+                            </label>
+                          </div>
+                        )}
+
+                        <p className="latex-instruction">Pick skills you genuinely know:</p>
+                        <div className="keyword-picker">
+                          {allSelectableMissing.map((term) => {
+                            const checked = selectedKeywords.includes(term);
+                            return (
+                              <label key={term} className={checked ? 'kw-chip selected' : 'kw-chip'}>
+                                <input type="checkbox" checked={checked} onChange={() => toggleKeyword(term)} />
+                                <span>{term}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+
+                        <div className="latex-controls-row">
+                          <div className="custom-kw-group">
+                            <input
+                              type="text"
+                              aria-label="Add custom keyword"
+                              placeholder="Add keyword (e.g. Vercel)…"
+                              maxLength={60}
+                              value={customKeyword}
+                              onChange={(event) => setCustomKeyword(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  event.preventDefault();
+                                  addCustomKeyword();
+                                }
+                              }}
+                            />
+                            <button type="button" className="sample inline-btn" onClick={addCustomKeyword}>
+                              <Plus size={13} /> Add
+                            </button>
+                          </div>
+                          <div className="kw-bulk-actions">
+                            {match.requiredMissing.length > 0 && (
+                              <button
+                                type="button"
+                                className="link-button"
+                                onClick={() => setSelectedKeywords([...new Set([...selectedKeywords, ...match.requiredMissing.slice(0, 8)])])}
+                              >
+                                Select core
+                              </button>
+                            )}
+                            {selectedKeywords.length > 0 && (
+                              <button type="button" className="link-button" onClick={() => setSelectedKeywords([])}>
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {plannedPlacements.length > 0 && (
+                          <div className="placement-plan" aria-live="polite">
+                            <strong>Planned Skills placement:</strong>
+                            <ul>
+                              {plannedPlacements.map((group) => (
+                                <li key={group.category} className={group.skipped ? 'skipped' : undefined}>
+                                  <span className="plan-cat">
+                                    {group.category}
+                                    {group.isNewCategory && <em className="new-cat-pill">+ New</em>}
+                                  </span>
+                                  <span className="plan-items">{group.items.join(', ')}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          className="overleaf-recompile-btn matcher-regen-btn"
+                          disabled={tailoring || !selectedKeywords.length}
+                          onClick={() => void regenerateLatex()}
+                        >
+                          <FileCode2 size={14} />
+                          {tailoring ? 'Regenerating CV…' : `Regenerate CV (${selectedKeywords.length} selected)`}
+                        </button>
+
+                        {tailored && (
+                          <div className="matcher-tailor-summary">
+                            {tailored.readDirectlyFromPdf && <span className="mode-pill generated">Style matched from PDF</span>}
+                            {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
+                            {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (
+                              <p className="notice">Added: <strong>{tailored.addedKeywords.join(', ')}</strong></p>
+                            )}
+                            {tailored.warnings.map((warning, idx) => (
+                              <p key={idx} className="notice">{warning}</p>
+                            ))}
+                            {tailored.changesSummary.length > 0 && (
+                              <ul className="md-list latex-summary">
+                                {tailored.changesSummary.map((item, idx) => <li key={idx}>{item}</li>)}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {review && (
+                <div className="ai-review" aria-live="polite">
+                  <div className="answer-heading"><Sparkles size={15} /> Gemini Resume Review</div>
+                  <p className="review-summary">{review.summary}</p>
+                  {review.strengths.length > 0 && (
+                    <div className="review-block">
+                      <h4>Strengths</h4>
+                      <ul className="md-list">{review.strengths.map((item, i) => <li key={i}>{item}</li>)}</ul>
+                    </div>
+                  )}
+                  {review.gaps.length > 0 && (
+                    <div className="review-block">
+                      <h4>Priority gaps</h4>
+                      <div className="gap-list">
+                        {review.gaps.map((gap, i) => (
+                          <div key={i} className="gap-item">
+                            <span className={`priority-badge ${gap.priority}`}>{gap.priority}</span>
+                            <div><strong>{gap.item}</strong><p>{gap.advice}</p></div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {review.rewrites.length > 0 && (
+                    <div className="review-block">
+                      <h4>Suggested bullet rewrites</h4>
+                      {review.rewrites.map((rw, i) => (
+                        <div key={i} className="rewrite-card">
+                          <small>Before: {rw.original}</small>
+                          <p><strong>After:</strong> {rw.improved}</p>
+                          {rw.reason && <small>{rw.reason}</small>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {review.interviewQuestions.length > 0 && (
+                    <div className="review-block">
+                      <h4>Likely interview questions</h4>
+                      <ol className="md-list">{review.interviewQuestions.map((q, i) => <li key={i}>{q}</li>)}</ol>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {history.length > 0 && (
+                <div className="match-history">
+                  <div className="match-history-header">
+                    <h4><Clock size={13} /> Recent comparisons</h4>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => { setHistory([]); writeStorage(MATCH_HISTORY_KEY, []); }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="history-items">
+                    {history.map((item) => (
+                      <div key={item.id} className="history-chip">
+                        <strong title={item.roleHint}>{item.roleHint}</strong>
+                        <span>{item.percent ?? '—'}% · {item.matchedCount} hit / {item.missingCount} gap · {item.at}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
-            {match.percent !== null && (
-              <>
-                <div className="match-columns">
-                  <div>
-                    <h4>Matched ({match.matched.length})</h4>
-                    <div className="tags">
-                      {match.matched.length ? match.matched.map((term) => <span key={term}>{term}</span>) : 'No matching terms found.'}
-                    </div>
-                  </div>
-                  <div>
-                    <h4>Missing — Must-have first ({match.requiredMissing.length} core, {match.preferredMissing.length} preferred)</h4>
-                    <div className="tags missing">
-                      {match.requiredMissing.map((term) => <span key={`req-${term}`}>{term}</span>)}
-                      {match.preferredMissing.map((term) => <span key={`pref-${term}`} className="preferred">{term} (nice-to-have)</span>)}
-                      {!match.missing.length && 'All selected terms are present.'}
-                    </div>
-                  </div>
-                </div>
-                {(match.phrasesMatched.length > 0 || match.phrasesMissing.length > 0) && (
-                  <div className="phrase-row">
-                    <h4>Detected multi-word skills</h4>
-                    <div className="tags">
-                      {match.phrasesMatched.map((phrase) => <span key={`pm-${phrase}`}>{phrase}</span>)}
-                      {match.phrasesMissing.map((phrase) => <span key={`px-${phrase}`} className="phrase-missing">{phrase}</span>)}
-                    </div>
-                  </div>
+          ) : leftTab === 'code' && tailored ? (
+            <>
+              <div className="overleaf-format-bar">
+                <button
+                  type="button"
+                  className="overleaf-recompile-btn"
+                  onClick={runLatexDraft}
+                >
+                  <Play size={12} fill="currentColor" /> Run &amp; preview
+                </button>
+                <span className={texDirty ? 'tex-status dirty' : 'tex-status'}>
+                  {texDirty ? 'Modified' : 'Synced'}
+                </span>
+                {texDirty && (
+                  <button
+                    type="button"
+                    className="ov-tool-btn"
+                    title="Reset to last synced LaTeX"
+                    aria-label="Reset LaTeX editor"
+                    onClick={() => {
+                      setTexDraft(currentLatex);
+                      setTexDirty(false);
+                      setTexRunNotice('');
+                    }}
+                  >
+                    <RotateCcw size={13} />
+                  </button>
                 )}
-
-                <div className="latex-tailor">
-                  <div className="latex-tailor-header">
-                    <div>
-                      <h4><FileCode2 size={15} /> Tailor &amp; regenerate CV (PDF, DOCX &amp; LaTeX)</h4>
-                      <p className="privacy-hint">
-                        {texSource
-                          ? 'Exact format mode: only the body between \\begin{document} and \\end{document} is edited — preamble, font size, color & margins stay locked.'
-                          : 'Match your original resume look with the color, font, size, alignment & spacing controls below (changes apply instantly to preview, .tex, PDF & DOCX).'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {!texSource && (
-                    <div className="style-toolbar" aria-label="Resume styling options">
-                      <div className="style-group">
-                        <span className="style-label"><Palette size={13} /> Color</span>
-                        <div className="swatch-row">
-                          {ACCENT_PRESETS.map((preset) => (
-                            <button
-                              key={preset.value}
-                              type="button"
-                              title={preset.label}
-                              aria-label={preset.label}
-                              className={style.accentColor.toUpperCase() === preset.value ? 'color-swatch active' : 'color-swatch'}
-                              style={{ backgroundColor: preset.value }}
-                              onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value, linkColor: preset.value === '#483A92' ? '#2E3092' : preset.value }))}
-                            />
-                          ))}
-                          <input
-                            type="color"
-                            aria-label="Custom accent color"
-                            className="color-picker"
-                            value={style.accentColor}
-                            onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase(), linkColor: event.target.value.toUpperCase() }))}
-                          />
-                        </div>
-                      </div>
-                      <label className="font-size-select">
-                        <span>Font</span>
-                        <select
-                          value={style.fontFamily}
-                          onChange={(event) => setStyle((prev) => ({ ...prev, fontFamily: event.target.value as ResumeFontFamily }))}
-                        >
-                          <option value="serif">Serif (Classic)</option>
-                          <option value="sans">Sans (Modern)</option>
-                        </select>
-                      </label>
-                      <label className="font-size-select">
-                        <span>Size</span>
-                        <select
-                          value={style.fontSize}
-                          onChange={(event) => setStyle((prev) => ({ ...prev, fontSize: event.target.value as ResumeSize }))}
-                        >
-                          <option value="9pt">9pt</option>
-                          <option value="10pt">10pt</option>
-                          <option value="11pt">11pt</option>
-                        </select>
-                      </label>
-                      <label className="font-size-select">
-                        <span>Header</span>
-                        <select
-                          value={style.headerAlign}
-                          onChange={(event) => setStyle((prev) => ({ ...prev, headerAlign: event.target.value as ResumeHeaderAlign }))}
-                        >
-                          <option value="left">Left (2-col)</option>
-                          <option value="center">Centered</option>
-                        </select>
-                      </label>
-                      <label className="font-size-select">
-                        <span>Spacing</span>
-                        <select
-                          value={style.spacing}
-                          onChange={(event) => setStyle((prev) => ({ ...prev, spacing: event.target.value as ResumeSpacing }))}
-                        >
-                          <option value="compact">Compact (1 page)</option>
-                          <option value="normal">Normal</option>
-                        </select>
-                      </label>
-                    </div>
-                  )}
-
-                  <p className="latex-instruction">Select only skills/keywords you genuinely know:</p>
-                  <div className="keyword-picker">
-                    {allSelectableMissing.map((term) => {
-                      const checked = selectedKeywords.includes(term);
-                      return (
-                        <label key={term} className={checked ? 'kw-chip selected' : 'kw-chip'}>
-                          <input type="checkbox" checked={checked} onChange={() => toggleKeyword(term)} />
-                          <span>{term}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <div className="latex-controls-row">
-                    <div className="custom-kw-group">
-                      <input
-                        type="text"
-                        aria-label="Add custom keyword"
-                        placeholder="Add another keyword (e.g. Vercel)…"
-                        maxLength={60}
-                        value={customKeyword}
-                        onChange={(event) => setCustomKeyword(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault();
-                            addCustomKeyword();
-                          }
-                        }}
-                      />
-                      <button type="button" className="sample inline-btn" onClick={addCustomKeyword}>
-                        <Plus size={14} /> Add
-                      </button>
-                    </div>
-                    <div className="kw-bulk-actions">
-                      {match.requiredMissing.length > 0 && (
-                        <button
-                          type="button"
-                          className="link-button"
-                          onClick={() => setSelectedKeywords([...new Set([...selectedKeywords, ...match.requiredMissing.slice(0, 8)])])}
-                        >
-                          Select core missing
-                        </button>
-                      )}
-                      {selectedKeywords.length > 0 && (
-                        <button type="button" className="link-button" onClick={() => setSelectedKeywords([])}>
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {plannedPlacements.length > 0 && (
-                    <div className="placement-plan" aria-live="polite">
-                      <strong>Planned Skills placement (analyzed before editing):</strong>
-                      <ul>
-                        {plannedPlacements.map((group) => (
-                          <li key={group.category} className={group.skipped ? 'skipped' : undefined}>
-                            <span className="plan-cat">
-                              {group.category}
-                              {group.isNewCategory && <em className="new-cat-pill">+ New row</em>}
-                            </span>
-                            <span className="plan-items">{group.items.join(', ')}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  <div className="resume-submit-row">
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={tailoring || !selectedKeywords.length}
-                      onClick={() => void regenerateLatex()}
-                    >
-                      <FileCode2 size={16} />
-                      {tailoring
-                        ? 'Regenerating CV…'
-                        : `Regenerate CV (${selectedKeywords.length} selected)`}
-                    </button>
-                  </div>
-
-                  {tailorError && <p role="alert" className="error">{tailorError}</p>}
-
-                  {tailored && (
-                    <div className="latex-result">
-                      <div className="latex-result-top">
-                        <div className="answer-heading">
-                          <FileCode2 size={15} /> Updated CV
-                          {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
-                          {tailored.readDirectlyFromPdf && <span className="mode-pill generated">Style matched from PDF</span>}
-                          {match.percent !== null && tailored.afterPercent !== null && (
-                            <span className="mode-pill generated">{match.percent}% → {tailored.afterPercent}% match</span>
-                          )}
-                        </div>
-                        <div className="latex-export-actions">
-                          <button
-                            type="button"
-                            className="primary"
-                            disabled={!!exporting}
-                            onClick={() => void exportFile('pdf')}
-                          >
-                            <FileText size={14} /> {exporting === 'pdf' ? 'Building PDF…' : 'Download PDF'}
-                          </button>
-                          <button
-                            type="button"
-                            className="sample inline-btn"
-                            disabled={!!exporting}
-                            onClick={() => void exportFile('docx')}
-                          >
-                            <Download size={14} /> {exporting === 'docx' ? 'Building DOCX…' : 'Download DOCX'}
-                          </button>
-                          <button type="button" className="sample inline-btn" onClick={() => downloadTex(currentLatex, `${safeFileSlug(cvFileName, 'tailored-resume')}.tex`)}>
-                            <FileCode2 size={14} /> .tex
-                          </button>
-                          <button type="button" className="sample inline-btn" onClick={() => copyLatex(currentLatex)}>
-                            {copiedTex ? <Check size={14} /> : <Copy size={14} />} {copiedTex ? 'Copied' : 'Copy'}
-                          </button>
-                          <button type="button" className="sample inline-btn" onClick={() => openInOverleaf(currentLatex, `${safeFileSlug(cvFileName, 'resume')}.tex`)}>
-                            Overleaf <ExternalLink size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="sample inline-btn"
-                            disabled={savingHistory || savedHistory}
-                            onClick={() => void saveTailoredToHistory()}
-                          >
-                            {savedHistory ? <Check size={14} /> : <Bookmark size={14} />}
-                            {savedHistory ? 'Saved' : savingHistory ? 'Saving…' : 'Save to History'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="cv-rename-row">
-                        <label htmlFor="cv-file-name">File / History name</label>
-                        <input
-                          id="cv-file-name"
-                          type="text"
-                          maxLength={140}
-                          placeholder="e.g. Full Stack Developer - Hemant"
-                          value={cvFileName}
-                          onChange={(event) => {
-                            setCvFileName(event.target.value);
-                            setSavedHistory(false);
-                          }}
-                        />
-                        <small>{safeFileSlug(cvFileName, 'tailored-resume')}.pdf / .docx / .tex</small>
-                      </div>
-
-                      {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (
-                        <p className="notice">
-                          Included keywords: <strong>{tailored.addedKeywords.join(', ')}</strong>
-                        </p>
-                      )}
-                      {tailored.warnings.map((warning, idx) => (
-                        <p key={idx} className="notice">{warning}</p>
-                      ))}
-
-                      {tailored.changesSummary.length > 0 && (
-                        <ul className="md-list latex-summary">
-                          {tailored.changesSummary.map((item, idx) => <li key={idx}>{item}</li>)}
-                        </ul>
-                      )}
-
-                      <div className="cv-pane-toolbar">
-                        <div className="subtabs" role="group" aria-label="Toggle editor panes">
-                          <button
-                            type="button"
-                            className={showPreview && !showDiff ? 'subtab active' : 'subtab'}
-                            aria-pressed={showPreview && !showDiff}
-                            onClick={() => togglePane('preview')}
-                          >
-                            <Eye size={14} /> Visual preview
-                          </button>
-                          <button
-                            type="button"
-                            className={showEditor && !showDiff ? 'subtab active' : 'subtab'}
-                            aria-pressed={showEditor && !showDiff}
-                            onClick={() => togglePane('editor')}
-                          >
-                            <FileCode2 size={14} /> Live .tex editor{texDirty ? ' •' : ''}
-                          </button>
-                          <button
-                            type="button"
-                            className={showAi ? 'subtab active' : 'subtab'}
-                            aria-pressed={showAi}
-                            onClick={() => togglePane('ai')}
-                          >
-                            <Sparkles size={14} /> AI Assistant
-                          </button>
-                          {tailored.diff.length > 0 && (
-                            <button
-                              type="button"
-                              className={showDiff ? 'subtab active' : 'subtab'}
-                              aria-pressed={showDiff}
-                              onClick={() => setShowDiff((prev) => !prev)}
-                            >
-                              Line changes ({changedLines})
-                            </button>
-                          )}
-                        </div>
-                        <div className="cv-preset-group" aria-label="Layout presets">
-                          <button
-                            type="button"
-                            className={showPreview && !showEditor && showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
-                            onClick={() => applyLayoutPreset(true, false, true)}
-                          >
-                            Preview + AI
-                          </button>
-                          <button
-                            type="button"
-                            className={showPreview && showEditor && !showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
-                            onClick={() => applyLayoutPreset(true, true, false)}
-                          >
-                            Preview + Editor
-                          </button>
-                          <button
-                            type="button"
-                            className={!showPreview && showEditor && showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
-                            onClick={() => applyLayoutPreset(false, true, true)}
-                          >
-                            Editor + AI
-                          </button>
-                          <button
-                            type="button"
-                            className={showPreview && showEditor && showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
-                            onClick={() => applyLayoutPreset(true, true, true)}
-                          >
-                            All 3
-                          </button>
-                        </div>
-                      </div>
-
-                      {texRunNotice && (
-                        <p className="notice" role="status">{texRunNotice}</p>
-                      )}
-
-                      {(() => {
-                        const paneCount = (showPreview || showDiff ? 1 : 0) + (showEditor && !showDiff ? 1 : 0) + (showAi ? 1 : 0);
-                        return (
-                          <div className="cv-editor-split" data-panes={Math.max(1, paneCount)}>
-                            {showEditor && !showDiff && (
-                              <div className="live-tex-pane">
-                                <div className="live-tex-header">
-                                  <div className="live-tex-title">
-                                    <FileCode2 size={14} />
-                                    <strong>Live .tex editor</strong>
-                                    <span className={texDirty ? 'tex-status dirty' : 'tex-status'}>
-                                      {texDirty ? 'Unsaved edits' : 'Synced'}
-                                    </span>
-                                  </div>
-                                  <div className="live-tex-actions">
-                                    {texDirty && (
-                                      <button
-                                        type="button"
-                                        className="icon-button"
-                                        title="Reset to last synced LaTeX"
-                                        aria-label="Reset LaTeX editor"
-                                        onClick={() => {
-                                          setTexDraft(currentLatex);
-                                          setTexDirty(false);
-                                          setTexRunNotice('');
-                                        }}
-                                      >
-                                        <RotateCcw size={14} />
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      className="primary live-run-btn"
-                                      onClick={runLatexDraft}
-                                    >
-                                      <Play size={13} /> Run &amp; preview
-                                    </button>
-                                  </div>
-                                </div>
-                                <textarea
-                                  className="live-tex-textarea"
-                                  aria-label="Editable LaTeX code"
-                                  spellCheck={false}
-                                  value={texDraft}
-                                  onChange={(event) => {
-                                    setTexDraft(event.target.value);
-                                    setTexDirty(true);
-                                    setTexRunNotice('');
-                                  }}
-                                  onKeyDown={(event) => {
-                                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                                      event.preventDefault();
-                                      runLatexDraft();
-                                    }
-                                  }}
-                                />
-                                <small className="live-tex-hint">Edit text, \textbf{'{...}'}, or \definecolor{'{accent}'}{'{HTML}'}{'{...}'}, then press Run (or Ctrl+Enter).</small>
-                              </div>
-                            )}
-
-                            {(showPreview || showDiff) && (
-                              <div className={assistantBusy ? 'cv-editor-main updating' : 'cv-editor-main'}>
-                                {assistantBusy && (
-                                  <div className="cv-updating-badge" role="status">
-                                    Updating live preview…
-                                  </div>
-                                )}
-                                {showDiff && tailored.diff.length > 0 ? (
-                                  <pre className="latex-diff">
-                                    {tailored.diff.filter((line) => line.type !== 'same').length === 0 ? (
-                                      <div className="diff-line same">No lines changed.</div>
-                                    ) : (
-                                      tailored.diff.map((line, idx) => (
-                                        <div key={idx} className={`diff-line ${line.type}`}>
-                                          <span>{line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}</span>
-                                          <code>{line.text || ' '}</code>
-                                        </div>
-                                      ))
-                                    )}
-                                  </pre>
-                                ) : tailored.resumeData ? (
-                                  <ResumeLivePreview data={tailored.resumeData} style={style} />
-                                ) : (
-                                  <pre className="code-block latex-code"><code>{currentLatex}</code></pre>
-                                )}
-                              </div>
-                            )}
-
-                            {showAi && (
-                              <AiAssistantPanel
-                                messages={assistantMessages}
-                                busy={assistantBusy}
-                                undoCount={undoCount}
-                                hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
-                                ragEnabled={ragEnabled}
-                                onToggleRag={onToggleRag}
-                                onSend={onAssistantSend}
-                                onUndo={onAssistantUndo}
-                                onClear={onAssistantClear}
-                              />
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {review && (
-          <div className="ai-review" aria-live="polite">
-            <div className="answer-heading"><Sparkles size={16} /> Gemini Resume Review</div>
-            <p className="review-summary">{review.summary}</p>
-            {review.strengths.length > 0 && (
-              <div className="review-block">
-                <h4>Strengths</h4>
-                <ul className="md-list">{review.strengths.map((item, i) => <li key={i}>{item}</li>)}</ul>
+                {texRunNotice && <small className="ov-inline-note">{texRunNotice}</small>}
               </div>
-            )}
-            {review.gaps.length > 0 && (
-              <div className="review-block">
-                <h4>Priority gaps</h4>
-                <div className="gap-list">
-                  {review.gaps.map((gap, i) => (
-                    <div key={i} className="gap-item">
-                      <span className={`priority-badge ${gap.priority}`}>{gap.priority}</span>
-                      <div><strong>{gap.item}</strong><p>{gap.advice}</p></div>
-                    </div>
+              <div className="overleaf-code-area">
+                <div className="overleaf-gutter" ref={texGutterRef} aria-hidden="true">
+                  {Array.from({ length: texLineCount }, (_, idx) => (
+                    <span key={idx}>{idx + 1}</span>
                   ))}
                 </div>
+                <textarea
+                  ref={texAreaRef}
+                  className="overleaf-textarea"
+                  aria-label="Editable LaTeX code"
+                  spellCheck={false}
+                  wrap="off"
+                  value={texDraft}
+                  onScroll={(event) => {
+                    if (texGutterRef.current) texGutterRef.current.scrollTop = event.currentTarget.scrollTop;
+                  }}
+                  onChange={(event) => {
+                    setTexDraft(event.target.value);
+                    setTexDirty(true);
+                    setTexRunNotice('');
+                  }}
+                  onKeyDown={(event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                      event.preventDefault();
+                      runLatexDraft();
+                    }
+                  }}
+                />
               </div>
-            )}
-            {review.rewrites.length > 0 && (
-              <div className="review-block">
-                <h4>Suggested bullet rewrites</h4>
-                {review.rewrites.map((rw, i) => (
-                  <div key={i} className="rewrite-card">
-                    <small>Before: {rw.original}</small>
-                    <p><strong>After:</strong> {rw.improved}</p>
-                    {rw.reason && <small>{rw.reason}</small>}
-                  </div>
-                ))}
-              </div>
-            )}
-            {review.interviewQuestions.length > 0 && (
-              <div className="review-block">
-                <h4>Likely interview questions</h4>
-                <ol className="md-list">{review.interviewQuestions.map((q, i) => <li key={i}>{q}</li>)}</ol>
-              </div>
-            )}
-          </div>
-        )}
+            </>
+          ) : (
+            <div className="overleaf-agent-wrap">
+              <AiAssistantPanel
+                messages={assistantMessages}
+                busy={assistantBusy}
+                undoCount={undoCount}
+                hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
+                ragEnabled={ragEnabled}
+                onToggleRag={onToggleRag}
+                onSend={onAssistantSend}
+                onUndo={onAssistantUndo}
+                onClear={onAssistantClear}
+              />
+            </div>
+          )}
+        </div>
 
-        {!tailored && (
-          <div className="assistant-standalone-wrap">
-            <AiAssistantPanel
-              messages={assistantMessages}
-              busy={assistantBusy}
-              undoCount={undoCount}
-              hasCv={Boolean(resume.trim() || texSource.trim())}
-              ragEnabled={ragEnabled}
-              onToggleRag={onToggleRag}
-              onSend={onAssistantSend}
-              onUndo={onAssistantUndo}
-              onClear={onAssistantClear}
-            />
-          </div>
-        )}
-
-        {history.length > 0 && (
-          <div className="match-history">
-            <div className="match-history-header">
-              <h4><Clock size={14} /> Recent comparisons (browser only)</h4>
+        {/* RIGHT PANE: Shared Scaled Paper Preview & Export Bar */}
+        <ScaledPaperPreview
+          resumeData={tailored?.resumeData}
+          style={style}
+          busy={assistantBusy || tailoring}
+          busyLabel={tailoring ? 'Regenerating tailored CV…' : 'Agent updating preview…'}
+          overrideContent={diffNode}
+          barLeft={tailored ? (
+            <>
               <button
                 type="button"
-                className="link-button"
-                onClick={() => { setHistory([]); writeStorage(MATCH_HISTORY_KEY, []); }}
+                className="ov-bar-btn"
+                disabled={!!exporting}
+                onClick={() => void exportFile('pdf')}
               >
-                Clear
+                <FileText size={12} /> {exporting === 'pdf' ? 'PDF…' : 'PDF'}
               </button>
+              <button
+                type="button"
+                className="ov-bar-btn"
+                disabled={!!exporting}
+                onClick={() => void exportFile('docx')}
+              >
+                <Download size={12} /> {exporting === 'docx' ? 'DOCX…' : 'DOCX'}
+              </button>
+              <button type="button" className="ov-bar-btn" onClick={() => downloadTex(currentLatex, `${slug}.tex`)}>
+                .tex
+              </button>
+              <button type="button" className="ov-bar-btn" onClick={() => copyLatex(currentLatex)}>
+                {copiedTex ? <Check size={12} /> : <Copy size={12} />} {copiedTex ? 'Copied' : 'Copy'}
+              </button>
+              <button type="button" className="ov-bar-btn" onClick={() => openInOverleaf(currentLatex, `${slug}.tex`)}>
+                Overleaf <ExternalLink size={11} />
+              </button>
+              <button
+                type="button"
+                className="ov-bar-btn"
+                disabled={savingHistory || savedHistory}
+                onClick={() => void saveTailoredToHistory()}
+              >
+                {savedHistory ? <Check size={12} /> : <Bookmark size={12} />}
+                {savedHistory ? 'Saved' : savingHistory ? 'Saving…' : 'Save'}
+              </button>
+              {tailored.diff.length > 0 && (
+                <button
+                  type="button"
+                  className={showDiff ? 'ov-bar-btn active' : 'ov-bar-btn'}
+                  onClick={() => setShowDiff((prev) => !prev)}
+                >
+                  Diff ({changedLines})
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="ov-bar-title">Live preview</span>
+          )}
+          emptyNode={(
+            <div className="overleaf-empty-preview">
+              <BriefcaseBusiness size={32} strokeWidth={1.3} />
+              <h3>Tailored CV preview</h3>
+              <p>1. Import your PDF/.tex &amp; paste the job description<br />2. Click <strong>Compare</strong> &amp; select genuine missing skills<br />3. Click <strong>Regenerate CV</strong> or edit live with <strong>Agent</strong></p>
+              <div className="ov-empty-actions">
+                {canCompare && (
+                  <button type="button" className="overleaf-recompile-btn" onClick={runCompare}>
+                    <ArrowRight size={13} /> Compare now
+                  </button>
+                )}
+                <button type="button" className="ov-bar-btn" onClick={() => setLeftTab('agent')}>
+                  <Sparkles size={13} /> Open Agent
+                </button>
+              </div>
             </div>
-            <div className="history-items">
-              {history.map((item) => (
-                <div key={item.id} className="history-chip">
-                  <strong title={item.roleHint}>{item.roleHint}</strong>
-                  <span>{item.percent ?? '—'}% · {item.matchedCount} hit / {item.missingCount} gap · {item.at}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+          )}
+        />
       </div>
-    </form>
+    </section>
   );
 }

@@ -186,6 +186,7 @@ export function StudyPanel({
       ) : (
         <div className="study-layout">
           <div className="deck-list" role="tablist" aria-label="Saved study sets">
+            <div className="deck-list-title">Saved sets ({decks.length})</div>
             {decks.map((deck) => (
               <div key={deck.id} className={deck.id === activeDeckId ? 'deck-item active' : 'deck-item'}>
                 <button

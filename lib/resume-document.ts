@@ -895,10 +895,6 @@ export function applyResumePatches(
                 if (res.changed) opHit = true;
                 return res.next;
               });
-              if (entry.techStack) {
-                const res = boldPhrasesInText(entry.techStack, op.phrases);
-                if (res.changed) { entry.techStack = res.next; opHit = true; }
-              }
             }
           }
         }
@@ -1190,7 +1186,7 @@ export function parseResumeTextFallback(
 function unescapeLatexText(raw: string): string {
   // Convert \textbf{...} into **...** before unescaping so inline bold round-trips across Preview/PDF/DOCX.
   let out = raw;
-  out = out.replace(/\\href\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$2');
+  out = out.replace(/\\(?:href|lnk)\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$2');
   out = out.replace(/\\textcolor\{[^}]*\}\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$1');
   out = out.replace(/\\textit\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$1');
   out = out.replace(/\\textbf\{((?:[^{}]|\{[^{}]*\})*)\}/g, '**$1**');
@@ -1217,7 +1213,7 @@ function unescapeLatexText(raw: string): string {
 }
 
 function parseLinkChunk(chunk: string): ResumeLink | null {
-  const hrefMatch = chunk.match(/\\href\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/);
+  const hrefMatch = chunk.match(/\\(?:href|lnk)\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/);
   if (hrefMatch) {
     const label = unescapeLatexText(hrefMatch[2]);
     const url = hrefMatch[1].replace(/\\([%#])/g, '$1').trim();
