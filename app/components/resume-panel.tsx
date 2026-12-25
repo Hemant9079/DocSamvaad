@@ -4,12 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowDownToLine, ArrowRight, Bookmark, BriefcaseBusiness, Check, Clock, Copy,
-  Download, ExternalLink, FileCode2, FileText, Lock, Palette, Plus, Sparkles, Trash2, X,
+  Download, ExternalLink, Eye, FileCode2, FileText, Lock, Palette, Play, Plus, RotateCcw, Sparkles, Trash2, X,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
 import type { DiffLine } from '@/lib/latex';
 import {
-  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, normalizeEntryLayout, parseInlineBold, renderResumeLatex, structuredResumeToPlainText,
+  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, normalizeEntryLayout, parseInlineBold, parseRenderedLatex,
+  parseResumeTextFallback, planSkillPlacements, renderResumeLatex, structuredResumeToPlainText,
 } from '@/lib/resume-document';
 import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
@@ -305,7 +306,13 @@ export function ResumePanel({
   const [tailoring, setTailoring] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
   const [tailorError, setTailorError] = useState('');
-  const [latexView, setLatexView] = useState<'preview' | 'diff' | 'source'>('preview');
+  const [showPreview, setShowPreview] = useState(true);
+  const [showEditor, setShowEditor] = useState(false);
+  const [showAi, setShowAi] = useState(true);
+  const [showDiff, setShowDiff] = useState(false);
+  const [texDraft, setTexDraft] = useState('');
+  const [texDirty, setTexDirty] = useState(false);
+  const [texRunNotice, setTexRunNotice] = useState('');
   const [copiedTex, setCopiedTex] = useState(false);
   const [savingHistory, setSavingHistory] = useState(false);
 
@@ -342,6 +349,77 @@ export function ResumePanel({
   const currentLatex = tailored?.mode === 'template' && tailored.resumeData
     ? renderResumeLatex(tailored.resumeData, style)
     : (tailored?.latex ?? '');
+
+  // Keep the live LaTeX editor synced with AI edits, Undo, and style swatches unless user has unsaved manual edits.
+  useEffect(() => {
+    if (!texDirty) {
+      setTexDraft(currentLatex);
+    }
+  }, [currentLatex, texDirty]);
+
+  function togglePane(pane: 'preview' | 'editor' | 'ai') {
+    const nextPreview = pane === 'preview' ? !showPreview : showPreview;
+    const nextEditor = pane === 'editor' ? !showEditor : showEditor;
+    const nextAi = pane === 'ai' ? !showAi : showAi;
+    if (!nextPreview && !nextEditor && !nextAi) return;
+    setShowPreview(nextPreview);
+    setShowEditor(nextEditor);
+    setShowAi(nextAi);
+    setShowDiff(false);
+  }
+
+  function applyLayoutPreset(preview: boolean, editor: boolean, ai: boolean) {
+    setShowPreview(preview);
+    setShowEditor(editor);
+    setShowAi(ai);
+    setShowDiff(false);
+  }
+
+  function runLatexDraft() {
+    if (!tailored || !texDraft.trim()) return;
+    setTexRunNotice('');
+    setTailorError('');
+    const parsed = parseRenderedLatex(texDraft, style);
+    const nextStyle: ResumeStyle = { ...style, ...parsed.style };
+    const nextResumeData = parsed.resumeData
+      ?? parseResumeTextFallback(latexToPlainText(texDraft));
+
+    if (parsed.style && Object.keys(parsed.style).length) {
+      setStyle(nextStyle);
+    }
+    const plainAfter = nextResumeData
+      ? structuredResumeToPlainText(nextResumeData)
+      : latexToPlainText(texDraft);
+    const afterMatch = description.trim() ? compareResume(plainAfter, description) : null;
+
+    if (parsed.exact && parsed.resumeData) {
+      setTailored((prev) => (prev ? {
+        ...prev,
+        latex: texDraft,
+        resumeData: parsed.resumeData ?? prev.resumeData,
+        style: nextStyle,
+        mode: 'template',
+        afterPercent: afterMatch?.percent ?? prev.afterPercent,
+      } : prev));
+      setTexDirty(false);
+      setTexRunNotice('Updated Visual preview, PDF, and DOCX from your LaTeX.');
+    } else if (nextResumeData) {
+      setTailored((prev) => (prev ? {
+        ...prev,
+        latex: texDraft,
+        resumeData: nextResumeData,
+        afterPercent: afterMatch?.percent ?? prev.afterPercent,
+      } : prev));
+      setTexDirty(false);
+      setTexRunNotice('Best-effort preview updated for custom LaTeX (use Overleaf for full pdflatex compile).');
+    } else {
+      setTailored((prev) => (prev ? { ...prev, latex: texDraft } : prev));
+      setTexDirty(false);
+      setTexRunNotice('Saved raw .tex (no structured CV sections detected for preview).');
+    }
+    setSavedHistory(false);
+    if (!showPreview) setShowPreview(true);
+  }
 
   async function importTexFile(file: File | undefined) {
     if (!file) return;
@@ -460,7 +538,18 @@ export function ResumePanel({
       const suggested = description.trim().split(/\r?\n/)[0]?.replace(/^job\s*title\s*:\s*/i, '').trim().slice(0, 70);
       setCvFileName(suggested ? `${suggested} - CV` : 'tailored-resume');
       setSavedHistory(false);
-      setLatexView(data.resumeData ? 'preview' : (data.diff.length ? 'diff' : 'source'));
+      setTexDirty(false);
+      setTexRunNotice('');
+      if (data.resumeData) {
+        setShowPreview(true);
+        setShowDiff(false);
+      } else if (data.diff.length) {
+        setShowDiff(true);
+        setShowEditor(false);
+      } else {
+        setShowEditor(true);
+        setShowDiff(false);
+      }
     } catch (err) {
       setTailorError(err instanceof Error ? err.message : 'Could not regenerate your CV.');
     } finally {
@@ -548,6 +637,22 @@ export function ResumePanel({
   }
 
   const allSelectableMissing = match ? [...new Set([...match.missing, ...selectedKeywords])] : selectedKeywords;
+  const existingSkillCategories = (() => {
+    const fromTailored = tailored?.resumeData?.sections
+      .find((s) => s.kind === 'skills');
+    if (fromTailored && fromTailored.kind === 'skills') {
+      return fromTailored.skills.map((row) => row.category);
+    }
+    const found: string[] = [];
+    for (const line of effectiveResumeText.split(/\r?\n/)) {
+      const m = line.replace(/^[•\-*\s]+/, '').match(/^([A-Za-z][A-Za-z0-9 &/+]{1,36}):\s+.+/);
+      if (m && !/^(email|linkedin|github|mobile|phone|job title|tech stack)$/i.test(m[1].trim())) {
+        found.push(m[1].trim());
+      }
+    }
+    return found;
+  })();
+  const plannedPlacements = selectedKeywords.length ? planSkillPlacements(existingSkillCategories, selectedKeywords) : [];
   const changedLines = tailored?.diff.filter((line) => line.type !== 'same').length ?? 0;
 
   return (
@@ -868,6 +973,23 @@ export function ResumePanel({
                     </div>
                   </div>
 
+                  {plannedPlacements.length > 0 && (
+                    <div className="placement-plan" aria-live="polite">
+                      <strong>Planned Skills placement (analyzed before editing):</strong>
+                      <ul>
+                        {plannedPlacements.map((group) => (
+                          <li key={group.category} className={group.skipped ? 'skipped' : undefined}>
+                            <span className="plan-cat">
+                              {group.category}
+                              {group.isNewCategory && <em className="new-cat-pill">+ New row</em>}
+                            </span>
+                            <span className="plan-items">{group.items.join(', ')}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   <div className="resume-submit-row">
                     <button
                       type="button"
@@ -964,72 +1086,183 @@ export function ResumePanel({
                         </ul>
                       )}
 
-                      <div className="subtabs">
-                        {tailored.resumeData && (
+                      <div className="cv-pane-toolbar">
+                        <div className="subtabs" role="group" aria-label="Toggle editor panes">
                           <button
                             type="button"
-                            className={latexView === 'preview' ? 'subtab active' : 'subtab'}
-                            onClick={() => setLatexView('preview')}
+                            className={showPreview && !showDiff ? 'subtab active' : 'subtab'}
+                            aria-pressed={showPreview && !showDiff}
+                            onClick={() => togglePane('preview')}
                           >
-                            Visual preview
+                            <Eye size={14} /> Visual preview
                           </button>
-                        )}
-                        {tailored.diff.length > 0 && (
                           <button
                             type="button"
-                            className={latexView === 'diff' ? 'subtab active' : 'subtab'}
-                            onClick={() => setLatexView('diff')}
+                            className={showEditor && !showDiff ? 'subtab active' : 'subtab'}
+                            aria-pressed={showEditor && !showDiff}
+                            onClick={() => togglePane('editor')}
                           >
-                            Line changes ({changedLines})
+                            <FileCode2 size={14} /> Live .tex editor{texDirty ? ' •' : ''}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className={latexView === 'source' ? 'subtab active' : 'subtab'}
-                          onClick={() => setLatexView('source')}
-                        >
-                          Full .tex
-                        </button>
-                      </div>
-
-                      <div className="cv-editor-split">
-                        <div className={assistantBusy ? 'cv-editor-main updating' : 'cv-editor-main'}>
-                          {assistantBusy && (
-                            <div className="cv-updating-badge" role="status">
-                              Updating live preview…
-                            </div>
-                          )}
-                          {latexView === 'preview' && tailored.resumeData ? (
-                            <ResumeLivePreview data={tailored.resumeData} style={style} />
-                          ) : latexView === 'diff' && tailored.diff.length > 0 ? (
-                            <pre className="latex-diff">
-                              {tailored.diff.filter((line) => line.type !== 'same').length === 0 ? (
-                                <div className="diff-line same">No lines changed.</div>
-                              ) : (
-                                tailored.diff.map((line, idx) => (
-                                  <div key={idx} className={`diff-line ${line.type}`}>
-                                    <span>{line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}</span>
-                                    <code>{line.text || ' '}</code>
-                                  </div>
-                                ))
-                              )}
-                            </pre>
-                          ) : (
-                            <pre className="code-block latex-code"><code>{currentLatex}</code></pre>
+                          <button
+                            type="button"
+                            className={showAi ? 'subtab active' : 'subtab'}
+                            aria-pressed={showAi}
+                            onClick={() => togglePane('ai')}
+                          >
+                            <Sparkles size={14} /> AI Assistant
+                          </button>
+                          {tailored.diff.length > 0 && (
+                            <button
+                              type="button"
+                              className={showDiff ? 'subtab active' : 'subtab'}
+                              aria-pressed={showDiff}
+                              onClick={() => setShowDiff((prev) => !prev)}
+                            >
+                              Line changes ({changedLines})
+                            </button>
                           )}
                         </div>
-                        <AiAssistantPanel
-                          messages={assistantMessages}
-                          busy={assistantBusy}
-                          undoCount={undoCount}
-                          hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
-                          ragEnabled={ragEnabled}
-                          onToggleRag={onToggleRag}
-                          onSend={onAssistantSend}
-                          onUndo={onAssistantUndo}
-                          onClear={onAssistantClear}
-                        />
+                        <div className="cv-preset-group" aria-label="Layout presets">
+                          <button
+                            type="button"
+                            className={showPreview && !showEditor && showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
+                            onClick={() => applyLayoutPreset(true, false, true)}
+                          >
+                            Preview + AI
+                          </button>
+                          <button
+                            type="button"
+                            className={showPreview && showEditor && !showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
+                            onClick={() => applyLayoutPreset(true, true, false)}
+                          >
+                            Preview + Editor
+                          </button>
+                          <button
+                            type="button"
+                            className={!showPreview && showEditor && showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
+                            onClick={() => applyLayoutPreset(false, true, true)}
+                          >
+                            Editor + AI
+                          </button>
+                          <button
+                            type="button"
+                            className={showPreview && showEditor && showAi && !showDiff ? 'preset-pill active' : 'preset-pill'}
+                            onClick={() => applyLayoutPreset(true, true, true)}
+                          >
+                            All 3
+                          </button>
+                        </div>
                       </div>
+
+                      {texRunNotice && (
+                        <p className="notice" role="status">{texRunNotice}</p>
+                      )}
+
+                      {(() => {
+                        const paneCount = (showPreview || showDiff ? 1 : 0) + (showEditor && !showDiff ? 1 : 0) + (showAi ? 1 : 0);
+                        return (
+                          <div className="cv-editor-split" data-panes={Math.max(1, paneCount)}>
+                            {showEditor && !showDiff && (
+                              <div className="live-tex-pane">
+                                <div className="live-tex-header">
+                                  <div className="live-tex-title">
+                                    <FileCode2 size={14} />
+                                    <strong>Live .tex editor</strong>
+                                    <span className={texDirty ? 'tex-status dirty' : 'tex-status'}>
+                                      {texDirty ? 'Unsaved edits' : 'Synced'}
+                                    </span>
+                                  </div>
+                                  <div className="live-tex-actions">
+                                    {texDirty && (
+                                      <button
+                                        type="button"
+                                        className="icon-button"
+                                        title="Reset to last synced LaTeX"
+                                        aria-label="Reset LaTeX editor"
+                                        onClick={() => {
+                                          setTexDraft(currentLatex);
+                                          setTexDirty(false);
+                                          setTexRunNotice('');
+                                        }}
+                                      >
+                                        <RotateCcw size={14} />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="primary live-run-btn"
+                                      onClick={runLatexDraft}
+                                    >
+                                      <Play size={13} /> Run &amp; preview
+                                    </button>
+                                  </div>
+                                </div>
+                                <textarea
+                                  className="live-tex-textarea"
+                                  aria-label="Editable LaTeX code"
+                                  spellCheck={false}
+                                  value={texDraft}
+                                  onChange={(event) => {
+                                    setTexDraft(event.target.value);
+                                    setTexDirty(true);
+                                    setTexRunNotice('');
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                                      event.preventDefault();
+                                      runLatexDraft();
+                                    }
+                                  }}
+                                />
+                                <small className="live-tex-hint">Edit text, \textbf{'{...}'}, or \definecolor{'{accent}'}{'{HTML}'}{'{...}'}, then press Run (or Ctrl+Enter).</small>
+                              </div>
+                            )}
+
+                            {(showPreview || showDiff) && (
+                              <div className={assistantBusy ? 'cv-editor-main updating' : 'cv-editor-main'}>
+                                {assistantBusy && (
+                                  <div className="cv-updating-badge" role="status">
+                                    Updating live preview…
+                                  </div>
+                                )}
+                                {showDiff && tailored.diff.length > 0 ? (
+                                  <pre className="latex-diff">
+                                    {tailored.diff.filter((line) => line.type !== 'same').length === 0 ? (
+                                      <div className="diff-line same">No lines changed.</div>
+                                    ) : (
+                                      tailored.diff.map((line, idx) => (
+                                        <div key={idx} className={`diff-line ${line.type}`}>
+                                          <span>{line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}</span>
+                                          <code>{line.text || ' '}</code>
+                                        </div>
+                                      ))
+                                    )}
+                                  </pre>
+                                ) : tailored.resumeData ? (
+                                  <ResumeLivePreview data={tailored.resumeData} style={style} />
+                                ) : (
+                                  <pre className="code-block latex-code"><code>{currentLatex}</code></pre>
+                                )}
+                              </div>
+                            )}
+
+                            {showAi && (
+                              <AiAssistantPanel
+                                messages={assistantMessages}
+                                busy={assistantBusy}
+                                undoCount={undoCount}
+                                hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
+                                ragEnabled={ragEnabled}
+                                onToggleRag={onToggleRag}
+                                onSend={onAssistantSend}
+                                onUndo={onAssistantUndo}
+                                onClear={onAssistantClear}
+                              />
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

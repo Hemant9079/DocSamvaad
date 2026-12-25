@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   applyResumePatches,
   buildResumeIndex,
+  classifySkillKeyword,
   DEFAULT_RESUME_STYLE,
   ensureSelectedKeywordsIncluded,
   escapeLatex,
@@ -11,7 +12,9 @@ import {
   normalizeEntryLayout,
   normalizeHexColor,
   parseInlineBold,
+  parseRenderedLatex,
   parseResumeTextFallback,
+  planSkillPlacements,
   renderResumeLatex,
   stripInlineBold,
   structuredResumeToPlainText,
@@ -138,7 +141,8 @@ describe('renderResumeLatex', () => {
     const text = structuredResumeToPlainText(guaranteed.resumeData);
     assert.ok(text.includes('TypeScript'));
     assert.ok(text.includes('CI/CD'));
-    assert.deepEqual(guaranteed.autoInserted, ['TypeScript', 'CI/CD']);
+    assert.deepEqual(guaranteed.autoInserted, ['TypeScript (Languages)', 'CI/CD (Cloud & DevOps)']);
+    assert.deepEqual(guaranteed.createdCategories, ['Cloud & DevOps']);
   });
 
   it('uses colored \\hrule section macro instead of titlesec/tabularx entry gaps', () => {
@@ -304,5 +308,53 @@ Bachelor of Technology - CSE; CGPA: 7.12
     assert.ok(projects.kind === 'entries');
     assert.equal(projects.entries[0].bullets[0], 'Built **e-commerce** app with **Razorpay**.');
     assert.ok(projects.entries[0].techStack?.includes('**Docker**'));
+  });
+
+  it('round-trips renderResumeLatex edits back through parseRenderedLatex', () => {
+    const tex = renderResumeLatex(SAMPLE_RESUME, { ...DEFAULT_RESUME_STYLE, accentColor: '#1E3A8A' })
+      .replace('100\\% uptime', '\\textbf{100\\% uptime}')
+      .replace('Online-Grocery-Store', 'GroceryHub');
+    const parsed = parseRenderedLatex(tex, DEFAULT_RESUME_STYLE);
+    assert.equal(parsed.exact, true);
+    assert.equal(parsed.style.accentColor, '#1E3A8A');
+    assert.ok(parsed.resumeData);
+    assert.equal(parsed.resumeData.name, 'Hemant Kumar');
+    const projects = parsed.resumeData.sections.find((s) => s.heading === 'Projects');
+    assert.ok(projects && projects.kind === 'entries');
+    assert.equal(projects.entries[0].title, 'GroceryHub');
+    assert.ok(projects.entries[0].bullets[0].includes('**100% uptime**'));
+  });
+
+  it('classifies keywords into proper Skills categories, creates new rows, and never pollutes Soft Skills', () => {
+    assert.equal(classifySkillKeyword('microservices').targetCategory, 'Architecture & Concepts');
+    assert.equal(classifySkillKeyword('google cloud').targetCategory, 'Cloud & DevOps');
+    assert.equal(classifySkillKeyword('testing').targetCategory, 'Testing & Security');
+    assert.equal(classifySkillKeyword('relational').targetCategory, 'Databases');
+    assert.equal(classifySkillKeyword('remote').skip, true);
+
+    const baseWithSoft: StructuredResume = {
+      name: 'Hemant',
+      contacts: [],
+      sections: [{
+        kind: 'skills',
+        heading: 'Skills',
+        skills: [
+          { category: 'Languages', items: 'C++, Java' },
+          { category: 'Soft Skills', items: 'Problem Solving' },
+        ],
+      }],
+    };
+    const plan = planSkillPlacements(['Languages', 'Soft Skills'], ['spring boot', 'microservices', 'testing', 'remote']);
+    assert.ok(plan.some((g) => g.category === 'Frameworks & Libraries' && g.isNewCategory));
+    assert.ok(plan.some((g) => g.category === 'Architecture & Concepts' && g.isNewCategory));
+    assert.ok(plan.some((g) => g.skipped && g.items.includes('remote')));
+
+    const updated = ensureSelectedKeywordsIncluded(baseWithSoft, ['spring boot', 'relational', 'remote']);
+    assert.deepEqual(updated.skippedKeywords, ['remote']);
+    assert.ok(updated.createdCategories.includes('Databases'));
+    const skills = updated.resumeData.sections[0];
+    assert.ok(skills.kind === 'skills');
+    assert.equal(skills.skills[skills.skills.length - 1].category, 'Soft Skills');
+    assert.equal(skills.skills[skills.skills.length - 1].items, 'Problem Solving');
   });
 });

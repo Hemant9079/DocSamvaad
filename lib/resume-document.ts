@@ -444,39 +444,105 @@ function keywordPresentInText(text: string, keyword: string): boolean {
   return false;
 }
 
-function pickSkillRowIndex(skills: ResumeSkillRow[], keyword: string): number {
-  const kw = keyword.toLowerCase();
-  const findBy = (re: RegExp) => skills.findIndex((row) => re.test(row.category));
-  if (/\b(docker|kubernetes|k8s|jenkins|terraform|ansible|nagios|nginx|ci|cd|aws|gcp|azure|cloud|devops|linux|vercel|render|git)\b/.test(kw)) {
-    const idx = findBy(/devops|cloud|tool|platform|infra/i);
-    if (idx >= 0) return idx;
+export type ClassifiedSkillCategory = {
+  targetCategory: string;
+  matchRegex: RegExp;
+  skip?: boolean;
+};
+
+/**
+ * Classifies a missing JD keyword into the most accurate Skills category —
+ * creating a new category row if needed, and skipping non-skill boilerplate words
+ * so technical keywords never get dumped into "Soft Skills".
+ */
+export function classifySkillKeyword(rawKeyword: string): ClassifiedSkillCategory {
+  const kw = rawKeyword.toLowerCase().replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!kw || /^(remote|hybrid|onsite|city|state|country|location|closely|lifecycle|developer|developers|software|managers?|job|title|role|candidate|plus|bonus|server|optimize|scalable)$/.test(kw)) {
+    return { targetCategory: 'Skipped (not a skill)', matchRegex: /$^/, skip: true };
   }
-  if (/\b(python|java|javascript|typescript|c\+\+|c#|go|golang|rust|sql|ruby|php|kotlin|swift)\b/.test(kw)) {
-    const idx = findBy(/language/i);
-    if (idx >= 0) return idx;
+  if (/\b(python|java|javascript|typescript|c\+\+|c#|golang|go|rust|sql|ruby|php|kotlin|swift|bash|shell|scala|dart|r programming|html5?|css3?)\b/.test(kw)) {
+    return { targetCategory: 'Languages', matchRegex: /language/i };
   }
-  if (/\b(react|next|vue|angular|node|express|spring|django|flask|tailwind|bootstrap|graphql|rest|front|back|web|html|css|redux)\b/.test(kw)) {
-    const idx = findBy(/framework|librar|web|markup|stack/i);
-    if (idx >= 0) return idx;
+  if (/\b(mysql|postgres|postgresql|psql|mongo|mongodb|redis|sqlite|oracle|dynamodb|cassandra|elasticsearch|firebase|supabase|prisma|nosql|databases?|relational|rdbms)\b/.test(kw)) {
+    return { targetCategory: 'Databases', matchRegex: /database|db\b/i };
   }
-  if (/\b(postgres|mysql|mongo|redis|database|nosql|prisma|supabase|firebase)\b/.test(kw)) {
-    const idx = findBy(/database|data|tool|platform/i);
-    if (idx >= 0) return idx;
+  if (/\b(docker|kubernetes|k8s|containerization|containers?|jenkins|terraform|ansible|nagios|nginx|ci cd|cicd|continuous integration|continuous deployment|aws|gcp|google cloud|azure|cloud|devops|github actions|gitlab ci|helm|prometheus|grafana)\b/.test(kw)) {
+    return { targetCategory: 'Cloud & DevOps', matchRegex: /devops|cloud|infra/i };
   }
-  const fallback = findBy(/core|fundamental|technical|additional|other|skill/i);
-  return fallback >= 0 ? fallback : Math.max(0, skills.length - 1);
+  if (/\b(testing|unit testing|integration testing|jest|cypress|playwright|selenium|pytest|junit|tdd|qa|security|oauth|jwt|owasp|authentication|authorization|ssl|tls|rbac|encryption)\b/.test(kw)) {
+    return { targetCategory: 'Testing & Security', matchRegex: /test|security|qa\b/i };
+  }
+  if (/\b(react|reactjs|react\.js|next|nextjs|next\.js|vue|angular|node|nodejs|node\.js|express|spring|spring boot|django|flask|fastapi|tailwind|bootstrap|redux|framer motion|jquery|graphql|rest|restful|api design|apis?|responsive)\b/.test(kw)) {
+    return { targetCategory: 'Frameworks & Libraries', matchRegex: /framework|librar|web|markup/i };
+  }
+  if (/\b(microservices?|system design|distributed systems?|event driven|message queue|kafka|rabbitmq|load balancing|caching|architecture|design patterns?|mvc|serverless|front end|back end|full stack|web development)\b/.test(kw)) {
+    return { targetCategory: 'Architecture & Concepts', matchRegex: /architect|concept|system design/i };
+  }
+  if (/\b(machine learning|deep learning|nlp|llm|rag|pgvector|langchain|langgraph|tensorflow|pytorch|scikit|pandas|numpy|data analysis|gemini|openai|ai\b|ml\b)\b/.test(kw)) {
+    return { targetCategory: 'AI & ML', matchRegex: /\bai\b|\bml\b|machine learning|data science/i };
+  }
+  if (/\b(git|github|gitlab|bitbucket|postman|jira|figma|vs code|version control|linux|vercel|render|npm|yarn|pnpm|webpack|vite|maven|gradle)\b/.test(kw)) {
+    return { targetCategory: 'Tools & Platforms', matchRegex: /tool|platform/i };
+  }
+  if (/\b(dbms|operating systems?|os\b|computer networks?|cn\b|oop|oops|dsa|data structures?|algorithms?|concurrency|multithreading|networking)\b/.test(kw)) {
+    return { targetCategory: 'Core CS Fundamentals', matchRegex: /core|fundamental/i };
+  }
+  if (/\b(communication|leadership|teamwork|team player|problem solving|time management|adaptability|collaboration|mentoring|agile|scrum|analytical|ownership|critical thinking)\b/.test(kw)) {
+    return { targetCategory: 'Soft Skills', matchRegex: /soft skill/i };
+  }
+  return { targetCategory: 'Additional Technical Skills', matchRegex: /additional technical|other technical|technical skill/i };
+}
+
+export type PlannedSkillGroup = {
+  category: string;
+  items: string[];
+  isNewCategory: boolean;
+  skipped?: boolean;
+};
+
+/** Groups selected keywords by destination Skills category before editing the CV. */
+export function planSkillPlacements(
+  existingCategories: string[],
+  selectedKeywords: string[],
+): PlannedSkillGroup[] {
+  const cleaned = [...new Set(selectedKeywords.map((k) => k.trim()).filter(Boolean))];
+  const groups = new Map<string, PlannedSkillGroup>();
+
+  for (const rawKw of cleaned) {
+    const info = classifySkillKeyword(rawKw);
+    const label = formatKeywordLabel(rawKw);
+    if (info.skip) {
+      const key = '__skipped__';
+      const existing = groups.get(key) ?? { category: 'Skipped (not a skill)', items: [], isNewCategory: false, skipped: true };
+      existing.items.push(rawKw);
+      groups.set(key, existing);
+      continue;
+    }
+    const matchedCategory = existingCategories.find((cat) => info.matchRegex.test(cat));
+    const category = matchedCategory ?? info.targetCategory;
+    const isNewCategory = !matchedCategory;
+    const existing = groups.get(category) ?? { category, items: [], isNewCategory };
+    if (!existing.items.some((item) => item.toLowerCase() === label.toLowerCase())) {
+      existing.items.push(label);
+    }
+    groups.set(category, existing);
+  }
+  return [...groups.values()];
 }
 
 /**
- * Guarantees every student-selected keyword actually appears in the regenerated resume,
- * inserting any keyword Gemini omitted into the best-matching Skills row.
+ * Guarantees every genuine student-selected skill keyword appears in the right Skills category,
+ * creating new category rows (e.g. Databases, Cloud & DevOps, Testing & Security) when needed
+ * instead of dumping technical keywords into Soft Skills.
  */
 export function ensureSelectedKeywordsIncluded(
   data: StructuredResume,
   selectedKeywords: string[],
-): { resumeData: StructuredResume; addedKeywords: string[]; autoInserted: string[] } {
+): { resumeData: StructuredResume; addedKeywords: string[]; autoInserted: string[]; createdCategories: string[]; skippedKeywords: string[] } {
   const cleaned = [...new Set(selectedKeywords.map((k) => k.trim()).filter(Boolean))];
-  if (!cleaned.length) return { resumeData: data, addedKeywords: [], autoInserted: [] };
+  if (!cleaned.length) {
+    return { resumeData: data, addedKeywords: [], autoInserted: [], createdCategories: [], skippedKeywords: [] };
+  }
 
   const currentText = structuredResumeToPlainText(data);
   const sections: ResumeSection[] = data.sections.map((section) => (
@@ -486,31 +552,55 @@ export function ensureSelectedKeywordsIncluded(
   ));
 
   const autoInserted: string[] = [];
-  const missingNow = cleaned.filter((kw) => !keywordPresentInText(currentText, kw));
+  const createdCategories: string[] = [];
+  const skippedKeywords: string[] = [];
+  const addedKeywords: string[] = [];
+
+  const validKeywords: string[] = [];
+  for (const rawKw of cleaned) {
+    if (classifySkillKeyword(rawKw).skip) {
+      skippedKeywords.push(rawKw);
+      continue;
+    }
+    validKeywords.push(rawKw);
+    addedKeywords.push(formatKeywordLabel(rawKw));
+  }
+
+  const missingNow = validKeywords.filter((kw) => !keywordPresentInText(currentText, kw));
 
   if (missingNow.length > 0) {
     let skillsSection = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => s.kind === 'skills');
     if (!skillsSection) {
-      skillsSection = { kind: 'skills', heading: 'Skills', skills: [{ category: 'Technical Skills', items: '' }] };
+      skillsSection = { kind: 'skills', heading: 'Skills', skills: [] };
       sections.unshift(skillsSection);
-    }
-    if (!skillsSection.skills.length) {
-      skillsSection.skills.push({ category: 'Additional Skills', items: '' });
     }
 
     for (const rawKw of missingNow) {
+      const info = classifySkillKeyword(rawKw);
       const label = formatKeywordLabel(rawKw);
-      const rowIdx = pickSkillRowIndex(skillsSection.skills, rawKw);
-      const row = skillsSection.skills[rowIdx];
+      let row = skillsSection.skills.find((r) => info.matchRegex.test(r.category));
+      if (!row) {
+        row = { category: info.targetCategory, items: '' };
+        // Keep Soft Skills at the bottom of the Skills section for clean CV readability.
+        const softIdx = skillsSection.skills.findIndex((r) => /soft skill/i.test(r.category));
+        if (softIdx >= 0 && info.targetCategory !== 'Soft Skills') {
+          skillsSection.skills.splice(softIdx, 0, row);
+        } else {
+          skillsSection.skills.push(row);
+        }
+        createdCategories.push(info.targetCategory);
+      }
       row.items = row.items.trim() ? `${row.items.trim().replace(/,\s*$/, '')}, ${label}` : label;
-      autoInserted.push(label);
+      autoInserted.push(`${label} (${row.category})`);
     }
   }
 
   return {
     resumeData: { ...data, sections },
-    addedKeywords: cleaned.map(formatKeywordLabel),
+    addedKeywords,
     autoInserted,
+    createdCategories,
+    skippedKeywords,
   };
 }
 
@@ -1095,4 +1185,238 @@ export function parseResumeTextFallback(
 
   if (!sections.length) return null;
   return { name, contacts, summary, sections };
+}
+
+function unescapeLatexText(raw: string): string {
+  // Convert \textbf{...} into **...** before unescaping so inline bold round-trips across Preview/PDF/DOCX.
+  let out = raw;
+  out = out.replace(/\\href\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$2');
+  out = out.replace(/\\textcolor\{[^}]*\}\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$1');
+  out = out.replace(/\\textit\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$1');
+  out = out.replace(/\\textbf\{((?:[^{}]|\{[^{}]*\})*)\}/g, '**$1**');
+  out = out.replace(/\\MakeUppercase\{((?:[^{}]|\{[^{}]*\})*)\}/g, '$1');
+  out = out
+    .replace(/\$\\rightarrow\$/g, '→')
+    .replace(/\\textbackslash\{\}/g, '\\')
+    .replace(/\\textasciitilde\{\}/g, '~')
+    .replace(/\\textasciicircum\{\}/g, '^')
+    .replace(/\\textbar\\?/g, '|')
+    .replace(/\\enspace/g, ' ')
+    .replace(/\\&/g, '&')
+    .replace(/\\%/g, '%')
+    .replace(/\\\$/g, '$')
+    .replace(/\\#/g, '#')
+    .replace(/\\_/g, '_')
+    .replace(/\\\{/g, '{')
+    .replace(/\\\}/g, '}')
+    .replace(/--/g, '–')
+    .replace(/\\(?:par|noindent|vspace\{[^}]*\}|hspace\{[^}]*\})/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return out;
+}
+
+function parseLinkChunk(chunk: string): ResumeLink | null {
+  const hrefMatch = chunk.match(/\\href\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/);
+  if (hrefMatch) {
+    const label = unescapeLatexText(hrefMatch[2]);
+    const url = hrefMatch[1].replace(/\\([%#])/g, '$1').trim();
+    return label ? { label, url: url || undefined } : null;
+  }
+  const colorMatch = chunk.match(/\\textcolor\{[^}]*\}\{((?:[^{}]|\{[^{}]*\})*)\}/);
+  if (colorMatch) {
+    const label = unescapeLatexText(colorMatch[1]);
+    return label ? { label } : null;
+  }
+  const plain = unescapeLatexText(chunk);
+  return plain ? { label: plain } : null;
+}
+
+/**
+ * Parses LaTeX generated by renderResumeLatex() (and user edits to it) back into
+ * StructuredResume + ResumeStyle so Live .tex edits update Visual Preview, PDF, and DOCX immediately.
+ */
+export function parseRenderedLatex(
+  latex: string,
+  baseStyle?: Partial<ResumeStyle>,
+): { resumeData: StructuredResume | null; style: Partial<ResumeStyle>; exact: boolean } {
+  const stylePatch: Partial<ResumeStyle> = {};
+  const accentMatch = latex.match(/\\definecolor\{accent\}\{HTML\}\{([0-9a-fA-F]{6})\}/);
+  if (accentMatch) stylePatch.accentColor = normalizeHexColor(accentMatch[1]);
+  const linkMatch = latex.match(/\\definecolor\{linkcolor\}\{HTML\}\{([0-9a-fA-F]{6})\}/);
+  if (linkMatch) stylePatch.linkColor = normalizeHexColor(linkMatch[1]);
+  if (/\\usepackage(?:\[[^\]]*\])?\{helvet\}|\\sfdefault/.test(latex)) stylePatch.fontFamily = 'sans';
+  else if (/\\usepackage\{lmodern\}/.test(latex)) stylePatch.fontFamily = 'serif';
+  const docClassMatch = latex.match(/\\documentclass\[([^\]]+)\]/);
+  if (docClassMatch) {
+    const opts = docClassMatch[1];
+    if (/letterpaper/.test(opts)) stylePatch.pageSize = 'letter';
+    else if (/a4paper/.test(opts)) stylePatch.pageSize = 'a4';
+    if (/11pt/.test(opts)) stylePatch.fontSize = '11pt';
+    else if (/10pt/.test(opts)) stylePatch.fontSize = '10pt';
+  }
+  const bodyStart = latex.indexOf('\\begin{document}');
+  const bodyEnd = latex.lastIndexOf('\\end{document}');
+  const body = bodyStart >= 0
+    ? latex.slice(bodyStart + '\\begin{document}'.length, bodyEnd > bodyStart ? bodyEnd : undefined)
+    : latex;
+  if (/\\small\b/.test(body.slice(0, 120))) stylePatch.fontSize = '9pt';
+
+  if (!body.includes('\\cvsection{')) {
+    return { resumeData: null, style: stylePatch, exact: false };
+  }
+
+  const firstSectionIdx = body.indexOf('\\cvsection{');
+  const headerBlock = body.slice(0, firstSectionIdx);
+  if (/\\begin\{center\}/.test(headerBlock)) stylePatch.headerAlign = 'center';
+  else stylePatch.headerAlign = 'left';
+
+  const nameMatch = headerBlock.match(/\\fontsize\{[^}]+\}\{[^}]+\}\\selectfont\s+([^}]+)\}/);
+  const name = nameMatch ? unescapeLatexText(nameMatch[1]) : 'Resume';
+
+  const contacts: ResumeContact[] = [];
+  const contactHrefRe = /([^:\n\\&|]+?):\s*\\href\{([^}]*)\}\{((?:[^{}]|\{[^{}]*\})*)\}/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = contactHrefRe.exec(headerBlock)) !== null) {
+    const label = unescapeLatexText(cm[1]);
+    const url = cm[2].replace(/\\([%#])/g, '$1').trim();
+    const value = unescapeLatexText(cm[3]);
+    if (label && value) contacts.push({ label, value, url: url || undefined });
+  }
+  const contactColorRe = /([^:\n\\&|]+?):\s*\\textcolor\{linkcolor\}\{((?:[^{}]|\{[^{}]*\})*)\}/g;
+  while ((cm = contactColorRe.exec(headerBlock)) !== null) {
+    const label = unescapeLatexText(cm[1]);
+    const value = unescapeLatexText(cm[2]);
+    if (label && value && !contacts.some((c) => c.label.toLowerCase() === label.toLowerCase())) {
+      contacts.push({ label, value });
+    }
+  }
+
+  const sectionParts = body.slice(firstSectionIdx).split(/\\cvsection\{/);
+  let summary: string | undefined;
+  const sections: ResumeSection[] = [];
+
+  for (const part of sectionParts) {
+    if (!part.trim()) continue;
+    const closeIdx = part.indexOf('}');
+    if (closeIdx < 0) continue;
+    const heading = unescapeLatexText(part.slice(0, closeIdx));
+    const content = part.slice(closeIdx + 1);
+    if (!heading) continue;
+
+    if (/^(summary|profile|objective)$/i.test(heading)) {
+      const text = unescapeLatexText(content);
+      if (text) summary = text.slice(0, 600);
+      continue;
+    }
+
+    if (content.includes('\\begin{tabular}')) {
+      const skills: ResumeSkillRow[] = [];
+      const rowRe = /\\textbullet\\?\s*\\textcolor\{accent\}\{\\textbf\{([^}]+?):?\}\}\s*&\s*([\s\S]*?)\\\\/g;
+      let rm: RegExpExecArray | null;
+      while ((rm = rowRe.exec(content)) !== null) {
+        const category = unescapeLatexText(rm[1]).replace(/:+\s*$/, '').trim();
+        const items = unescapeLatexText(rm[2]);
+        if (category && items) skills.push({ category, items });
+      }
+      if (skills.length) {
+        sections.push({ kind: 'skills', heading, skills });
+        continue;
+      }
+    }
+
+    const entries: ResumeEntry[] = [];
+    const blocks = content.split(/(?=\\noindent\b)/);
+    for (const rawBlock of blocks) {
+      if (!rawBlock.trim().startsWith('\\noindent')) continue;
+      const lines = rawBlock.replace(/\\vspace\{[^}]*\}/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+      const topLine = lines[0] ?? '';
+      const hfillIdx = topLine.indexOf('\\hfill');
+      const leftTop = (hfillIdx >= 0 ? topLine.slice(0, hfillIdx) : topLine).replace(/^\\noindent\s*/, '').trim();
+      const rightTop = hfillIdx >= 0 ? unescapeLatexText(topLine.slice(hfillIdx + '\\hfill'.length)) : '';
+
+      const titleMatch = leftTop.match(/\\textcolor\{accent\}\{\\textbf\{((?:[^{}]|\{[^{}]*\})*)\}\}/);
+      const title = titleMatch ? unescapeLatexText(titleMatch[1]) : unescapeLatexText(leftTop);
+      if (!title) continue;
+
+      const afterTitle = titleMatch ? leftTop.slice((titleMatch.index ?? 0) + titleMatch[0].length) : '';
+      let inlineSubtitle: string | undefined;
+      let linksSource = afterTitle;
+      const dashIdx = afterTitle.indexOf(' -- ');
+      if (dashIdx >= 0) {
+        linksSource = afterTitle.slice(0, dashIdx);
+        inlineSubtitle = unescapeLatexText(afterTitle.slice(dashIdx + 4)) || undefined;
+      }
+      const links = linksSource
+        .split(/\\textbar\\?/)
+        .map((chunk) => parseLinkChunk(chunk.trim()))
+        .filter((item): item is ResumeLink => Boolean(item));
+
+      let subtitle = inlineSubtitle;
+      let date: string | undefined;
+      let location: string | undefined;
+      const isEducation = /education|academic/i.test(heading);
+
+      if (isEducation) {
+        location = rightTop || undefined;
+      } else {
+        date = rightTop || undefined;
+      }
+
+      const subLine = lines.find((l, i) => i > 0 && !l.startsWith('\\begin{itemize}') && !l.startsWith('\\item') && !l.startsWith('\\end{itemize}'));
+      if (subLine) {
+        if (subLine.includes('\\hfill')) {
+          const sh = subLine.indexOf('\\hfill');
+          subtitle = unescapeLatexText(subLine.slice(0, sh)) || subtitle;
+          date = unescapeLatexText(subLine.slice(sh + '\\hfill'.length)) || date;
+        } else {
+          subtitle = unescapeLatexText(subLine) || subtitle;
+        }
+      }
+
+      const bullets: string[] = [];
+      let techStack: string | undefined;
+      const itemizeMatch = rawBlock.match(/\\begin\{itemize\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{itemize\}/);
+      if (itemizeMatch) {
+        const items = itemizeMatch[1].split(/\\item\s+/).slice(1);
+        for (const rawItem of items) {
+          const cleaned = unescapeLatexText(rawItem);
+          if (!cleaned) continue;
+          if (/^\*\*Tech Stack:\*\*/i.test(cleaned)) {
+            techStack = cleaned.replace(/^\*\*Tech Stack:\*\*\s*/i, '').trim() || undefined;
+          } else if (/^Tech Stack:/i.test(cleaned)) {
+            techStack = cleaned.replace(/^Tech Stack:\s*/i, '').trim() || undefined;
+          } else {
+            bullets.push(cleaned);
+          }
+        }
+      }
+
+      entries.push({
+        title,
+        subtitle,
+        location,
+        date,
+        links: links.length ? links : undefined,
+        bullets,
+        techStack,
+      });
+    }
+
+    if (entries.length) sections.push({ kind: 'entries', heading, entries });
+  }
+
+  if (!sections.length) {
+    return { resumeData: null, style: stylePatch, exact: false };
+  }
+  return {
+    resumeData: {
+      name,
+      contacts,
+      summary,
+      sections,
+    },
+    style: { ...(baseStyle ?? {}), ...stylePatch },
+    exact: true,
+  };
 }

@@ -276,6 +276,14 @@ small { color: var(--muted); font-size: 11px; }
 .custom-kw-group { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 220px; }
 .custom-kw-group input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-input); color: var(--text); font-size: 12px; }
 .kw-bulk-actions { display: flex; align-items: center; gap: 12px; }
+.placement-plan { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-size: 12px; }
+.placement-plan strong { color: var(--primary-dark); font-size: 12px; }
+.placement-plan ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.placement-plan li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.placement-plan li.skipped { color: var(--muted); }
+.plan-cat { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--text); min-width: 175px; }
+.plan-items { color: var(--muted); }
+.new-cat-pill { font-style: normal; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--success-bg); color: var(--success-text); }
 .latex-result { margin-top: 6px; padding: 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); display: grid; gap: 10px; }
 .latex-result-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .latex-export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
@@ -333,8 +341,26 @@ small { color: var(--muted); font-size: 11px; }
 .cv-rename-row label { font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; }
 .cv-rename-row input { flex: 1; min-width: 190px; padding: 6px 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface-input); color: var(--text); font-size: 12px; }
 
-/* AI Resume & Workspace Assistant (docked side-by-side with live CV preview) */
-.cv-editor-split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(320px, 400px); gap: 16px; align-items: stretch; }
+/* Multi-pane CV Workspace (Visual preview + Live .tex editor + AI Assistant) */
+.cv-pane-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.cv-pane-toolbar .subtabs { flex-wrap: wrap; }
+.cv-preset-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.preset-pill { padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 11px; font-weight: 600; }
+.preset-pill:hover, .preset-pill.active { border-color: var(--primary); background: var(--tint); color: var(--primary-dark); }
+.cv-editor-split { display: grid; gap: 14px; align-items: stretch; }
+.cv-editor-split[data-panes="1"] { grid-template-columns: minmax(0, 1fr); }
+.cv-editor-split[data-panes="2"] { grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); }
+.cv-editor-split[data-panes="3"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(280px, 340px); }
+.live-tex-pane { display: flex; flex-direction: column; min-width: 0; min-height: 520px; max-height: 900px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); overflow: hidden; }
+.live-tex-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--surface-soft); flex-wrap: wrap; }
+.live-tex-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--primary-dark); }
+.live-tex-title svg { color: var(--primary); }
+.tex-status { padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: var(--success-bg); color: var(--success-text); }
+.tex-status.dirty { background: var(--warn-bg); color: var(--warn-text); }
+.live-tex-actions { display: flex; align-items: center; gap: 6px; }
+.live-run-btn { min-height: 30px; padding: 0 11px; font-size: 11.5px; }
+.live-tex-textarea { flex: 1; min-height: 400px; width: 100%; border: 0; outline: none; resize: none; padding: 12px 13px; background: var(--surface-input); color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.5; tab-size: 2; }
+.live-tex-hint { padding: 7px 11px; border-top: 1px solid var(--line); background: var(--surface-soft); font-size: 10.5px; color: var(--muted); }
 .cv-editor-main { position: relative; min-width: 0; }
 .cv-editor-main .cv-preview-sheet { max-width: none; height: 100%; transition: opacity .2s ease, box-shadow .2s ease; }
 .cv-editor-main.updating .cv-preview-sheet { opacity: .68; box-shadow: 0 0 0 2px var(--primary), 0 8px 24px #0000001c; }
@@ -371,8 +397,13 @@ small { color: var(--muted); font-size: 11px; }
 .assistant-composer textarea { flex: 1; min-width: 0; min-height: 54px; max-height: 120px; resize: none; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 9px; padding: 9px 11px; background: var(--surface-input); color: var(--text); font-size: 12.5px; line-height: 1.45; }
 .assistant-composer textarea:focus { outline: none; border-color: var(--primary); }
 .assistant-composer .send { min-width: 38px; min-height: 38px; flex: none; }
-@media (max-width: 1120px) {
-  .cv-editor-split { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1280px) {
+  .cv-editor-split[data-panes="3"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cv-editor-split[data-panes="3"] .assistant-panel.docked { grid-column: 1 / -1; height: auto; min-height: 380px; max-height: 460px; }
+}
+@media (max-width: 1020px) {
+  .cv-editor-split[data-panes="2"], .cv-editor-split[data-panes="3"] { grid-template-columns: minmax(0, 1fr); }
+  .live-tex-pane { height: auto; min-height: 340px; max-height: 460px; }
   .assistant-panel.docked { height: auto; min-height: 380px; max-height: 460px; }
 }
 .doc-rename-input { width: 100%; padding: 3px 6px; border: 1px solid var(--primary); border-radius: 6px; background: var(--surface-input); color: var(--text); font-size: 12px; }
