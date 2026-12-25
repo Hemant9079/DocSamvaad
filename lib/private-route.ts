@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { authConfigured, getUser } from './auth';
+import { authConfigured, DEV_TRUSTED_ORIGINS, getUser } from './auth';
 
 export class RequestError extends Error {
   constructor(message: string, readonly status: number) {
@@ -13,7 +13,12 @@ export async function privateRoute(request: NextRequest, handler: (userId: strin
     if (request.method !== 'GET') {
       const origin = request.headers.get('origin');
       const expected = new URL(process.env.BETTER_AUTH_URL!).origin;
-      if (origin !== expected) throw new RequestError('Request origin does not match the application URL.', 403);
+      const allowed = process.env.NODE_ENV !== 'production'
+        ? new Set([expected, ...DEV_TRUSTED_ORIGINS])
+        : new Set([expected]);
+      if (!origin || !allowed.has(origin)) {
+        throw new RequestError('Request origin does not match the application URL.', 403);
+      }
     }
     const user = await getUser(request.headers);
     if (!user) throw new RequestError('Sign in to access your workspace.', 401);

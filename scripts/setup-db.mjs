@@ -10,7 +10,24 @@ if (!DATABASE_URL?.trim() || !BETTER_AUTH_SECRET?.trim() || !BETTER_AUTH_URL?.tr
   throw new Error('Set DATABASE_URL, BETTER_AUTH_SECRET, and BETTER_AUTH_URL before running setup.');
 }
 
-const pool = new pg.Pool({ connectionString: DATABASE_URL });
+function normalizeDatabaseUrl(raw) {
+  try {
+    const url = new URL(raw);
+    const mode = url.searchParams.get('sslmode');
+    if (
+      !url.searchParams.has('uselibpqcompat') &&
+      (mode === 'prefer' || mode === 'require' || mode === 'verify-ca')
+    ) {
+      url.searchParams.set('sslmode', 'verify-full');
+      return url.toString();
+    }
+  } catch {
+    // Keep original connection string if not a standard URL.
+  }
+  return raw;
+}
+
+const pool = new pg.Pool({ connectionString: normalizeDatabaseUrl(DATABASE_URL) });
 try {
   const auth = betterAuth({
     database: pool,

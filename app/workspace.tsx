@@ -8,8 +8,13 @@ import {
   Copy, Download, Eye, FileText, GraduationCap, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
   Quote, RefreshCw, Sparkles, Sun, Trash2, X,
 } from 'lucide-react';
-import { MAX_PDF_BYTES } from '@/lib/study';
+import { buildLineDiff, latexToPlainText } from '@/lib/latex';
+import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
+import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
+import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
+import { compareResume, MAX_PDF_BYTES, safeFileSlug } from '@/lib/study';
 import type { Answer, ChatSection, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
+import type { AssistantChatMessage, CvUndoSnapshot, TailoredLatexResponse } from './components/ai-assistant';
 import { HistoryPanel } from './components/history-panel';
 import { MarkdownAnswer } from './components/markdown';
 import { PdfPreview } from './components/pdf-preview';
@@ -68,6 +73,61 @@ const initialChats: ChatState = {
 };
 
 const THEME_KEY = 'docsamvaad:theme';
+const DRAFT_JD_KEY = 'docsamvaad:jd-draft';
+const TEX_SOURCE_KEY = 'docsamvaad:resume-tex';
+const TEX_NAME_KEY = 'docsamvaad:resume-tex-name';
+const STYLE_KEY = 'docsamvaad:resume-style';
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function downloadTexFile(latex: string, filename = 'tailored-resume.tex') {
+  const blob = new Blob([latex], { type: 'application/x-tex;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function openLatexInOverleaf(latex: string, filename = 'resume.tex') {
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = 'https://www.overleaf.com/docs';
+  form.target = '_blank';
+  form.rel = 'noopener noreferrer';
+
+  const snipInput = document.createElement('input');
+  snipInput.type = 'hidden';
+  snipInput.name = 'encoded_snip';
+  snipInput.value = encodeURIComponent(latex);
+
+  const nameInput = document.createElement('input');
+  nameInput.type = 'hidden';
+  nameInput.name = 'snip_name';
+  nameInput.value = filename;
+
+  form.append(snipInput, nameInput);
+  document.body.appendChild(form);
+  form.submit();
+  form.remove();
+}
 
 function workspaceUrl(section: ChatSection) {
   return '/api/workspace?workspace=' + section;
@@ -149,6 +209,20 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
+  // Shared CV editor & AI Assistant state (persists across tabs)
+  const [description, setDescription] = useState('');
+  const [texSource, setTexSource] = useState('');
+  const [texName, setTexName] = useState('');
+  const [cvStyle, setCvStyle] = useState<ResumeStyle>(DEFAULT_RESUME_STYLE);
+  const [tailored, setTailored] = useState<TailoredLatexResponse | null>(null);
+  const [cvFileName, setCvFileName] = useState('tailored-resume');
+  const [savedHistory, setSavedHistory] = useState(false);
+  const [resumeEdited, setResumeEdited] = useState(false);
+  const [cvUndoStack, setCvUndoStack] = useState<CvUndoSnapshot[]>([]);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const cvDraftsHydrated = useRef(false);
+
   const current = sections[section];
   const CurrentIcon = current.icon;
   const activeChat = section === 'resume' || section === 'history' ? null : chats[section];
@@ -165,6 +239,39 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       // Ignore storage access errors.
     }
   }, []);
+
+  useEffect(() => {
+    if (cvDraftsHydrated.current) return;
+    cvDraftsHydrated.current = true;
+    const savedJd = readLocalJson<string>(DRAFT_JD_KEY, '');
+    if (savedJd) setDescription(savedJd);
+    const savedTex = readLocalJson<string>(TEX_SOURCE_KEY, '');
+    const savedTexName = readLocalJson<string>(TEX_NAME_KEY, '');
+    if (savedTex) {
+      setTexSource(savedTex);
+      setTexName(savedTexName || 'resume.tex');
+    }
+    const savedStyle = readLocalJson<Partial<ResumeStyle> | null>(STYLE_KEY, null);
+    if (savedStyle) setCvStyle({ ...DEFAULT_RESUME_STYLE, ...savedStyle });
+  }, []);
+
+  useEffect(() => {
+    if (cvDraftsHydrated.current) writeLocalJson(DRAFT_JD_KEY, description);
+  }, [description]);
+
+  useEffect(() => {
+    if (!cvDraftsHydrated.current) return;
+    writeLocalJson(TEX_SOURCE_KEY, texSource);
+    writeLocalJson(TEX_NAME_KEY, texName);
+  }, [texSource, texName]);
+
+  useEffect(() => {
+    if (cvDraftsHydrated.current) writeLocalJson(STYLE_KEY, cvStyle);
+  }, [cvStyle]);
+
+  useEffect(() => {
+    setResumeEdited(false);
+  }, [resumeName]);
 
   useEffect(() => {
     function onKeyDown(event: globalThis.KeyboardEvent) {
@@ -514,6 +621,218 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       setTimeout(() => setSavedTurnId((prev) => (prev === id ? null : prev)), 2500);
     } catch (err) {
       setError(target, err instanceof Error ? err.message : 'Could not save answer to History.');
+    }
+  }
+
+  function handleUndoAssistant() {
+    if (!cvUndoStack.length) return;
+    const prev = cvUndoStack[cvUndoStack.length - 1];
+    setCvUndoStack((stack) => stack.slice(0, -1));
+    setTailored(prev.tailored);
+    setCvStyle(prev.style);
+    setCvFileName(prev.cvFileName);
+    setSavedHistory(false);
+    setAssistantMessages((msgs) => [
+      ...msgs,
+      { id: crypto.randomUUID(), role: 'assistant', text: 'Reverted the last AI edit.' },
+    ]);
+  }
+
+  async function runAssistant(instruction: string) {
+    if (assistantBusy || !instruction.trim()) return;
+    const userMsg: AssistantChatMessage = { id: crypto.randomUUID(), role: 'user', text: instruction };
+    const priorHistory = assistantMessages.slice(-8).map(({ role, text }) => ({ role, text }));
+    setAssistantMessages((msgs) => [...msgs, userMsg]);
+    setAssistantBusy(true);
+
+    try {
+      const activeMode = texSource.trim() && tailored?.mode !== 'template' ? 'preserve' : tailored?.mode ?? null;
+      const response = await fetch('/api/assistant', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          instruction,
+          activeSection: section,
+          messages: priorHistory,
+          resumeData: tailored?.resumeData ?? null,
+          latexSource: activeMode === 'preserve' ? (tailored?.latex || texSource) : '',
+          latexMode: activeMode,
+          plainResume: resume,
+          jobDescription: description,
+          cvFileName,
+          style: cvStyle,
+          useUploadedPdf: !tailored?.resumeData && activeMode !== 'preserve' && Boolean(resumeName) && !resumeEdited,
+          workspaceSummary: {
+            notesDocs: chats.notes.documents.map((d) => d.name),
+            faqDocs: chats.faq.documents.map((d) => d.name),
+            hasSavedResume: Boolean(resumeName),
+          },
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(result.error ?? 'AI Assistant request failed.');
+      }
+
+      const data = await response.json() as {
+        reply: string;
+        changes?: string[];
+        updatedResume?: StructuredResume;
+        updatedLatex?: string;
+        stylePatch?: Partial<ResumeStyle>;
+        detectedStyle?: Partial<ResumeStyle>;
+        cvFileName?: string;
+        download?: 'pdf' | 'docx' | 'tex' | 'overleaf';
+        saveToHistory?: boolean;
+        navigate?: 'notes' | 'faq' | 'resume' | 'history' | 'study';
+        warnings?: string[];
+      };
+
+      const willMutate = Boolean(data.updatedResume || data.updatedLatex || data.stylePatch || data.detectedStyle || data.cvFileName);
+      if (willMutate) {
+        setCvUndoStack((stack) => [...stack.slice(-9), { tailored, style: cvStyle, cvFileName }]);
+      }
+
+      const nextStyle: ResumeStyle = {
+        ...cvStyle,
+        ...(data.detectedStyle ?? {}),
+        ...(data.stylePatch ?? {}),
+      };
+      if (data.detectedStyle || data.stylePatch) setCvStyle(nextStyle);
+
+      const nextFileName = data.cvFileName || cvFileName;
+      if (data.cvFileName) {
+        setCvFileName(nextFileName);
+        setSavedHistory(false);
+      }
+
+      let nextTailored = tailored;
+      if (data.updatedLatex) {
+        const baseLatex = tailored?.latex || texSource;
+        const diff = baseLatex ? buildLineDiff(baseLatex, data.updatedLatex) : [];
+        const afterMatch = description.trim() ? compareResume(latexToPlainText(data.updatedLatex), description) : null;
+        nextTailored = {
+          latex: data.updatedLatex,
+          changesSummary: data.changes ?? [],
+          mode: 'preserve',
+          preambleLocked: true,
+          warnings: data.warnings ?? [],
+          diff,
+          afterPercent: afterMatch?.percent ?? null,
+        };
+        setTailored(nextTailored);
+        setSavedHistory(false);
+      } else if (data.updatedResume) {
+        const rendered = renderResumeLatex(data.updatedResume, nextStyle);
+        const afterMatch = description.trim()
+          ? compareResume(structuredResumeToPlainText(data.updatedResume), description)
+          : null;
+        nextTailored = {
+          latex: rendered,
+          changesSummary: data.changes ?? [],
+          mode: 'template',
+          preambleLocked: false,
+          warnings: data.warnings ?? [],
+          diff: [],
+          resumeData: data.updatedResume,
+          style: nextStyle,
+          afterPercent: afterMatch?.percent ?? tailored?.afterPercent ?? null,
+          addedKeywords: tailored?.addedKeywords,
+        };
+        setTailored(nextTailored);
+        setSavedHistory(false);
+      }
+
+      const actions: string[] = [];
+      if (data.cvFileName) actions.push(`Renamed to "${nextFileName}"`);
+      if (data.stylePatch) actions.push('Updated style');
+
+      const slug = safeFileSlug(nextFileName, 'tailored-resume');
+      const latexForExport = nextTailored?.mode === 'template' && nextTailored.resumeData
+        ? renderResumeLatex(nextTailored.resumeData, nextStyle)
+        : (nextTailored?.latex || texSource);
+
+      if (data.download && nextTailored) {
+        if (data.download === 'pdf' && nextTailored.resumeData) {
+          downloadResumePdf(nextTailored.resumeData, nextStyle, `${slug}.pdf`);
+          actions.push(`Downloaded ${slug}.pdf`);
+        } else if (data.download === 'docx' && nextTailored.resumeData) {
+          downloadResumeDocx(nextTailored.resumeData, nextStyle, `${slug}.docx`);
+          actions.push(`Downloaded ${slug}.docx`);
+        } else if (data.download === 'tex' && latexForExport) {
+          downloadTexFile(latexForExport, `${slug}.tex`);
+          actions.push(`Downloaded ${slug}.tex`);
+        } else if (data.download === 'overleaf' && latexForExport) {
+          openLatexInOverleaf(latexForExport, `${slug}.tex`);
+          actions.push('Opened in Overleaf');
+        } else if (latexForExport && (data.download === 'pdf' || data.download === 'docx')) {
+          downloadTexFile(latexForExport, `${slug}.tex`);
+          actions.push(`Exported ${slug}.tex (Overleaf-locked mode)`);
+        }
+      } else if (data.download && !nextTailored) {
+        actions.push('No generated CV yet to download');
+      }
+
+      if (data.saveToHistory && nextTailored) {
+        const res = await fetch('/api/history', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'resume',
+            title: nextFileName.trim().slice(0, 140) || 'Tailored CV',
+            content: latexForExport,
+            metadata: {
+              matchBefore: null,
+              matchAfter: nextTailored.afterPercent,
+              addedKeywords: nextTailored.addedKeywords ?? [],
+              resumeData: nextTailored.resumeData,
+              style: nextStyle,
+            },
+          }),
+        });
+        if (res.ok) {
+          setSavedHistory(true);
+          actions.push('Saved to History');
+        } else {
+          actions.push('Could not save to History');
+        }
+      }
+
+      if (data.navigate) {
+        if (data.navigate === 'study') {
+          setSection((prev) => (prev === 'faq' ? 'faq' : 'notes'));
+          setSubTab('study');
+          actions.push('Opened Study tools');
+        } else {
+          setSection(data.navigate);
+          setSubTab('chat');
+          actions.push(`Opened ${sections[data.navigate].label}`);
+        }
+      }
+
+      setAssistantMessages((msgs) => [
+        ...msgs,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: data.reply,
+          changes: data.changes,
+          warnings: data.warnings,
+          actions,
+        },
+      ]);
+    } catch (err) {
+      setAssistantMessages((msgs) => [
+        ...msgs,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: err instanceof Error ? err.message : 'Something went wrong with the AI Assistant.',
+          error: true,
+        },
+      ]);
+    } finally {
+      setAssistantBusy(false);
     }
   }
 
@@ -998,6 +1317,28 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               onResumeChange={handleResumeChange}
               onUpload={(file) => void upload(file, 'resume')}
               onRemoveResume={() => void removeResume()}
+              description={description}
+              onDescriptionChange={setDescription}
+              texSource={texSource}
+              onTexSourceChange={setTexSource}
+              texName={texName}
+              onTexNameChange={setTexName}
+              style={cvStyle}
+              onStyleChange={setCvStyle}
+              tailored={tailored}
+              onTailoredChange={setTailored}
+              cvFileName={cvFileName}
+              onCvFileNameChange={setCvFileName}
+              savedHistory={savedHistory}
+              onSavedHistoryChange={setSavedHistory}
+              resumeEdited={resumeEdited}
+              onResumeEditedChange={setResumeEdited}
+              assistantMessages={assistantMessages}
+              assistantBusy={assistantBusy}
+              undoCount={cvUndoStack.length}
+              onAssistantSend={(text) => void runAssistant(text)}
+              onAssistantUndo={handleUndoAssistant}
+              onAssistantClear={() => setAssistantMessages([])}
             />
           )}
         </div>

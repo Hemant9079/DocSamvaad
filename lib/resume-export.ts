@@ -1,5 +1,5 @@
-import { normalizeEntryLayout, normalizeResumeStyle, numericFontSize } from './resume-document.ts';
-import type { ResumeStyle, StructuredResume } from './resume-document.ts';
+import { normalizeEntryLayout, normalizeResumeStyle, numericFontSize, parseInlineBold } from './resume-document.ts';
+import type { ResumeStyle, RichTextSegment, StructuredResume } from './resume-document.ts';
 
 function hexToRgb01(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -85,6 +85,67 @@ function wrapText(text: string, maxWidth: number, size: number, bold = false, sa
     }
   }
   lines.push(current);
+  return lines;
+}
+
+function wrapRichText(text: string, maxWidth: number, size: number, sans = false): RichTextSegment[][] {
+  const words: { text: string; bold: boolean }[] = [];
+  for (const seg of parseInlineBold(text)) {
+    const tokens = seg.text.split(/(\s+)/);
+    for (const token of tokens) {
+      if (!token) continue;
+      if (/^\s+$/.test(token)) {
+        if (words.length && words[words.length - 1].text !== ' ') {
+          words.push({ text: ' ', bold: false });
+        }
+      } else {
+        words.push({ text: token, bold: seg.bold });
+      }
+    }
+  }
+  while (words.length && words[words.length - 1].text === ' ') words.pop();
+  if (!words.length) return [];
+
+  const lines: RichTextSegment[][] = [];
+  let line: RichTextSegment[] = [];
+  let lineWidth = 0;
+
+  const pushToken = (token: RichTextSegment) => {
+    const prev = line[line.length - 1];
+    if (prev && prev.bold === token.bold) prev.text += token.text;
+    else line.push({ ...token });
+  };
+
+  for (const token of words) {
+    if (token.text === ' ') {
+      if (!line.length) continue;
+      const w = measurePdfText(' ', size, false, sans);
+      if (lineWidth + w <= maxWidth) {
+        pushToken(token);
+        lineWidth += w;
+      }
+      continue;
+    }
+    const w = measurePdfText(token.text, size, token.bold, sans);
+    if (line.length && lineWidth + w > maxWidth) {
+      while (line.length && !line[line.length - 1].text.trim()) line.pop();
+      if (line.length) {
+        const last = line[line.length - 1];
+        last.text = last.text.replace(/\s+$/, '');
+        lines.push(line);
+      }
+      line = [{ ...token }];
+      lineWidth = w;
+    } else {
+      pushToken(token);
+      lineWidth += w;
+    }
+  }
+  if (line.length) {
+    const last = line[line.length - 1];
+    last.text = last.text.replace(/\s+$/, '');
+    if (last.text || line.length > 1) lines.push(line);
+  }
   return lines;
 }
 
@@ -219,13 +280,22 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
     y -= compact ? 11.5 : 13;
   };
 
+  const drawRichLine = (segments: RichTextSegment[], startX: number, yPos: number, size: number, fill: string) => {
+    let cx = startX;
+    for (const seg of segments) {
+      if (!seg.text) continue;
+      drawText(seg.text, cx, yPos, size, seg.bold ? 'F2' : 'F1', fill);
+      cx += measurePdfText(seg.text, size, seg.bold, sans);
+    }
+  };
+
   let isFirstSection = true;
   if (data.summary?.trim()) {
     drawSectionHeading('Summary', isFirstSection);
     isFirstSection = false;
-    for (const line of wrapText(data.summary.trim(), contentW, baseSize, false, sans)) {
+    for (const richLine of wrapRichText(data.summary.trim(), contentW, baseSize, sans)) {
       ensureSpace(lineH);
-      drawText(line, marginX, y, baseSize, 'F1', bodyFill);
+      drawRichLine(richLine, marginX, y, baseSize, bodyFill);
       y -= lineH;
     }
   }
@@ -296,29 +366,23 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
       const textX = marginX + 20;
       const textW = contentW - 20;
       for (const bullet of entry.bullets) {
-        const lines = wrapText(bullet, textW, baseSize, false, sans);
+        const lines = wrapRichText(bullet, textW, baseSize, sans);
         ensureSpace(lines.length * lineH);
         drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
-        lines.forEach((line, idx) => {
-          drawText(line, textX, y - idx * lineH, baseSize, 'F1', bodyFill);
+        lines.forEach((richLine, idx) => {
+          drawRichLine(richLine, textX, y - idx * lineH, baseSize, bodyFill);
         });
         y -= lines.length * lineH + (compact ? 0.5 : 1.5);
       }
 
       if (entry.techStack?.trim()) {
-        const prefix = 'Tech Stack: ';
-        const full = prefix + entry.techStack.trim();
-        const lines = wrapText(full, textW, baseSize, false, sans);
+        const full = `**Tech Stack:** ${entry.techStack.trim()}`;
+        const lines = wrapRichText(full, textW, baseSize, sans);
         ensureSpace(lines.length * lineH);
         drawText('•', bulletX, y, baseSize, 'F1', bodyFill);
-        if (lines.length) {
-          const firstAfterPrefix = lines[0].startsWith(prefix) ? lines[0].slice(prefix.length) : lines[0];
-          drawText(prefix, textX, y, baseSize, 'F2', bodyFill);
-          drawText(firstAfterPrefix, textX + measurePdfText(prefix, baseSize, true, sans) + 1.5, y, baseSize, 'F1', bodyFill);
-          for (let li = 1; li < lines.length; li += 1) {
-            drawText(lines[li], textX, y - li * lineH, baseSize, 'F1', bodyFill);
-          }
-        }
+        lines.forEach((richLine, idx) => {
+          drawRichLine(richLine, textX, y - idx * lineH, baseSize, bodyFill);
+        });
         y -= lines.length * lineH + (compact ? 0.5 : 1.5);
       }
 
@@ -533,6 +597,13 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
     return `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:cs="${font}"/>${opts?.bold ? '<w:b/>' : ''}${opts?.italic ? '<w:i/>' : ''}<w:color w:val="${opts?.color ?? bodyColor}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r>`;
   };
 
+  const richRunsXml = (text: string, opts?: { size?: number; italic?: boolean; color?: string }) => (
+    parseInlineBold(text)
+      .filter((seg) => seg.text.length > 0)
+      .map((seg) => runXml(seg.text, { ...opts, bold: seg.bold }))
+      .join('')
+  );
+
   const linkRunXml = (label: string, url?: string, size = baseHalfPt) => {
     const relId = registerLink(url);
     const inner = runXml(label, { size, color: linkHex });
@@ -599,7 +670,7 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
 
   if (data.summary?.trim()) {
     addSectionHeading('Summary');
-    bodyParts.push(paraXml(runXml(data.summary.trim())));
+    bodyParts.push(paraXml(richRunsXml(data.summary.trim())));
   }
 
   for (const section of data.sections) {
@@ -630,12 +701,12 @@ export function buildResumeDocxBytes(data: StructuredResume, rawStyle?: Partial<
       }
 
       for (const bullet of entry.bullets) {
-        bodyParts.push(paraXml(runXml(`• ${bullet}`), { indentLeft: 260, hanging: 140, after: compact ? 18 : 30 }));
+        bodyParts.push(paraXml(runXml('• ') + richRunsXml(bullet), { indentLeft: 260, hanging: 140, after: compact ? 18 : 30 }));
       }
 
       if (entry.techStack?.trim()) {
         bodyParts.push(paraXml(
-          runXml('• Tech Stack: ', { bold: true }) + runXml(entry.techStack.trim()),
+          runXml('• Tech Stack: ', { bold: true }) + richRunsXml(entry.techStack.trim()),
           { indentLeft: 260, hanging: 140, after: compact ? 25 : 45 },
         ));
       }

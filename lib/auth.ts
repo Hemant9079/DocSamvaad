@@ -2,12 +2,16 @@ import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { database } from './db';
 
+export const DEV_TRUSTED_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
+
 function createAuth() {
+  const isDev = process.env.NODE_ENV !== 'production';
   return betterAuth({
     appName: 'DocSamvaad',
     database: database(),
     baseURL: process.env.BETTER_AUTH_URL,
     secret: process.env.BETTER_AUTH_SECRET,
+    ...(isDev ? { trustedOrigins: DEV_TRUSTED_ORIGINS } : {}),
     user: { deleteUser: { enabled: true } },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {

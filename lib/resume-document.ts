@@ -105,6 +105,33 @@ export function normalizeResumeStyle(input?: Partial<ResumeStyle> | null): Resum
   };
 }
 
+export type RichTextSegment = { text: string; bold: boolean };
+
+/** Splits inline **bold** markers into plain/bold segments without leaving stray asterisks. */
+export function parseInlineBold(text: string): RichTextSegment[] {
+  const segments: RichTextSegment[] = [];
+  const regex = /\*\*([^*]+?)\*\*/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, match.index), bold: false });
+    }
+    if (match[1]) {
+      segments.push({ text: match[1], bold: true });
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), bold: false });
+  }
+  return segments.length ? segments : [{ text, bold: false }];
+}
+
+export function stripInlineBold(text: string): string {
+  return text.replace(/\*\*([^*]+?)\*\*/g, '$1');
+}
+
 export function escapeLatex(text: string): string {
   return text
     .replace(/\\/g, '\\textbackslash{}')
@@ -119,6 +146,13 @@ export function escapeLatex(text: string): string {
     .replace(/\^/g, '\\textasciicircum{}')
     .replace(/→/g, '$\\rightarrow$')
     .replace(/[–—]/g, '--');
+}
+
+/** Escapes LaTeX while converting inline **bold** spans into \textbf{...}. */
+export function escapeLatexRich(text: string): string {
+  return parseInlineBold(text)
+    .map((seg) => (seg.bold ? `\\textbf{${escapeLatex(seg.text)}}` : escapeLatex(seg.text)))
+    .join('');
 }
 
 function safeUrl(raw?: string): string | undefined {
@@ -269,7 +303,7 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
 
   if (data.summary?.trim()) {
     lines.push('\\cvsection{Summary}');
-    lines.push(`${escapeLatex(data.summary.trim())}\\par`);
+    lines.push(`${escapeLatexRich(data.summary.trim())}\\par`);
   }
 
   for (const section of data.sections) {
@@ -317,10 +351,10 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
       if (entry.bullets.length || entry.techStack?.trim()) {
         lines.push(`\\begin{itemize}[leftmargin=1.35em,itemsep=${itemSep},topsep=2pt,parsep=0pt,partopsep=0pt]`);
         for (const bullet of entry.bullets) {
-          lines.push(`  \\item ${escapeLatex(bullet)}`);
+          lines.push(`  \\item ${escapeLatexRich(bullet)}`);
         }
         if (entry.techStack?.trim()) {
-          lines.push(`  \\item \\textbf{Tech Stack:} ${escapeLatex(entry.techStack.trim())}`);
+          lines.push(`  \\item \\textbf{Tech Stack:} ${escapeLatexRich(entry.techStack.trim())}`);
         }
         lines.push('\\end{itemize}');
       }
@@ -339,16 +373,16 @@ export function renderResumeLatex(data: StructuredResume, rawStyle?: Partial<Res
 export function structuredResumeToPlainText(data: StructuredResume): string {
   const parts: string[] = [data.name];
   if (data.contacts.length) parts.push(data.contacts.map((c) => `${c.label}: ${c.value}`).join(' | '));
-  if (data.summary) parts.push(data.summary);
+  if (data.summary) parts.push(stripInlineBold(data.summary));
   for (const section of data.sections) {
     parts.push(section.heading);
     if (section.kind === 'skills') {
-      for (const row of section.skills) parts.push(`${row.category}: ${row.items}`);
+      for (const row of section.skills) parts.push(`${row.category}: ${stripInlineBold(row.items)}`);
     } else {
       for (const entry of section.entries) {
         parts.push([entry.title, entry.subtitle, entry.location, entry.date].filter(Boolean).join(' - '));
-        for (const bullet of entry.bullets) parts.push(bullet);
-        if (entry.techStack) parts.push('Tech Stack: ' + entry.techStack);
+        for (const bullet of entry.bullets) parts.push(stripInlineBold(bullet));
+        if (entry.techStack) parts.push('Tech Stack: ' + stripInlineBold(entry.techStack));
       }
     }
   }
@@ -550,4 +584,401 @@ export function validateStructuredResume(raw: unknown): StructuredResume | null 
     summary: typeof candidate.summary === 'string' && candidate.summary.trim() ? candidate.summary.trim().slice(0, 600) : undefined,
     sections,
   };
+}
+
+export type ResumePatchOp =
+  | { type: 'bold_phrases'; phrases: string[]; sectionHeading?: string; entryTitle?: string }
+  | { type: 'replace_text'; find: string; replace: string }
+  | { type: 'update_summary'; summary: string }
+  | { type: 'upsert_skill'; category: string; items: string; sectionHeading?: string }
+  | {
+    type: 'update_entry';
+    sectionHeading?: string;
+    entryTitle: string;
+    title?: string;
+    subtitle?: string;
+    date?: string;
+    location?: string;
+    bullets?: string[];
+    techStack?: string;
+  }
+  | { type: 'add_entry'; sectionHeading: string; entry: ResumeEntry; position?: 'top' | 'bottom' }
+  | { type: 'remove_entry'; sectionHeading?: string; entryTitle: string }
+  | { type: 'reorder_sections'; order: string[] };
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function boldPhrasesInText(text: string, phrases: string[]): { next: string; changed: boolean } {
+  let changed = false;
+  // Operate only on non-bold segments so we never double-wrap existing **...** spans.
+  const sorted = [...new Set(phrases.map((p) => p.trim()).filter((p) => p.length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  if (!sorted.length) return { next: text, changed: false };
+
+  let segments = parseInlineBold(text);
+  for (const phrase of sorted) {
+    const regex = new RegExp(`(?<![\\w*])${escapeRegExp(phrase)}(?![\\w*])`, 'gi');
+    const nextSegments: RichTextSegment[] = [];
+    for (const seg of segments) {
+      if (seg.bold) {
+        nextSegments.push(seg);
+        continue;
+      }
+      let lastIdx = 0;
+      let match: RegExpExecArray | null;
+      let segChanged = false;
+      regex.lastIndex = 0;
+      while ((match = regex.exec(seg.text)) !== null) {
+        if (match.index > lastIdx) {
+          nextSegments.push({ text: seg.text.slice(lastIdx, match.index), bold: false });
+        }
+        nextSegments.push({ text: match[0], bold: true });
+        lastIdx = match.index + match[0].length;
+        segChanged = true;
+        changed = true;
+      }
+      if (!segChanged) {
+        nextSegments.push(seg);
+      } else if (lastIdx < seg.text.length) {
+        nextSegments.push({ text: seg.text.slice(lastIdx), bold: false });
+      }
+    }
+    segments = nextSegments;
+  }
+  const next = segments.map((s) => (s.bold ? `**${s.text}**` : s.text)).join('');
+  return { next, changed };
+}
+
+function normalizeLoose(value: string): string {
+  return value.toLowerCase().replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function matchesHeading(actual: string, target?: string): boolean {
+  if (!target?.trim()) return true;
+  const a = normalizeLoose(actual);
+  const b = normalizeLoose(target);
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+function matchesTitle(actual: string, target?: string): boolean {
+  if (!target?.trim()) return true;
+  const a = normalizeLoose(actual);
+  const b = normalizeLoose(target);
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+/**
+ * Deterministically applies small surgical edits (bolding phrases, adding/updating projects,
+ * fixing typos, updating skills, reordering sections) without asking an LLM to rewrite the full CV.
+ */
+export function applyResumePatches(
+  base: StructuredResume,
+  ops: ResumePatchOp[],
+): { resumeData: StructuredResume; applied: number } {
+  let summary = base.summary;
+  const sections: ResumeSection[] = base.sections.map((sec) => (
+    sec.kind === 'skills'
+      ? { ...sec, skills: sec.skills.map((row) => ({ ...row })) }
+      : {
+        ...sec,
+        entries: sec.entries.map((entry) => ({
+          ...entry,
+          links: entry.links ? entry.links.map((l) => ({ ...l })) : undefined,
+          bullets: [...entry.bullets],
+        })),
+      }
+  ));
+  let applied = 0;
+
+  for (const op of ops) {
+    if (!op || typeof op !== 'object') continue;
+    if (op.type === 'bold_phrases' && Array.isArray(op.phrases)) {
+      let opHit = false;
+      const entryFilter = op.entryTitle?.trim();
+      if (summary && (!op.sectionHeading || /summary/i.test(op.sectionHeading)) && !entryFilter) {
+        const res = boldPhrasesInText(summary, op.phrases);
+        if (res.changed) { summary = res.next; opHit = true; }
+      }
+      for (const sec of sections) {
+        if (!matchesHeading(sec.heading, op.sectionHeading)) continue;
+        if (sec.kind === 'entries') {
+          for (const entry of sec.entries) {
+            if (entryFilter && !matchesTitle(entry.title, entryFilter)) continue;
+            entry.bullets = entry.bullets.map((bullet) => {
+              const res = boldPhrasesInText(bullet, op.phrases);
+              if (res.changed) opHit = true;
+              return res.next;
+            });
+            if (entry.techStack) {
+              const res = boldPhrasesInText(entry.techStack, op.phrases);
+              if (res.changed) { entry.techStack = res.next; opHit = true; }
+            }
+          }
+        }
+      }
+      if (opHit) applied += 1;
+    } else if (op.type === 'replace_text' && typeof op.find === 'string' && op.find.length >= 1 && typeof op.replace === 'string') {
+      const find = op.find;
+      const replace = op.replace;
+      let opHit = false;
+      const swap = (val: string) => {
+        if (!val.includes(find)) return val;
+        opHit = true;
+        return val.split(find).join(replace);
+      };
+      if (summary) summary = swap(summary);
+      for (const sec of sections) {
+        sec.heading = swap(sec.heading);
+        if (sec.kind === 'skills') {
+          for (const row of sec.skills) {
+            row.category = swap(row.category);
+            row.items = swap(row.items);
+          }
+        } else {
+          for (const entry of sec.entries) {
+            entry.title = swap(entry.title);
+            if (entry.subtitle) entry.subtitle = swap(entry.subtitle);
+            if (entry.location) entry.location = swap(entry.location);
+            if (entry.date) entry.date = swap(entry.date);
+            entry.bullets = entry.bullets.map(swap);
+            if (entry.techStack) entry.techStack = swap(entry.techStack);
+          }
+        }
+      }
+      if (opHit) applied += 1;
+    } else if (op.type === 'update_summary' && typeof op.summary === 'string') {
+      summary = op.summary.trim().slice(0, 600) || undefined;
+      applied += 1;
+    } else if (op.type === 'upsert_skill' && typeof op.category === 'string' && typeof op.items === 'string') {
+      const category = op.category.trim().replace(/:+\s*$/, '').slice(0, 50);
+      const items = op.items.trim().slice(0, 320);
+      if (!category || !items) continue;
+      let skillsSec = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => (
+        s.kind === 'skills' && matchesHeading(s.heading, op.sectionHeading)
+      ));
+      if (!skillsSec) {
+        skillsSec = { kind: 'skills', heading: op.sectionHeading?.trim() || 'Skills', skills: [] };
+        sections.unshift(skillsSec);
+      }
+      const existing = skillsSec.skills.find((r) => r.category.toLowerCase() === category.toLowerCase());
+      if (existing) existing.items = items;
+      else skillsSec.skills.push({ category, items });
+      applied += 1;
+    } else if (op.type === 'add_entry' && typeof op.sectionHeading === 'string' && op.entry && typeof op.entry.title === 'string') {
+      const heading = op.sectionHeading.trim().slice(0, 60);
+      const cleaned: ResumeEntry = {
+        title: op.entry.title.trim().slice(0, 140),
+        subtitle: op.entry.subtitle?.trim().slice(0, 180) || undefined,
+        location: op.entry.location?.trim().slice(0, 80) || undefined,
+        date: op.entry.date?.trim().slice(0, 60) || undefined,
+        links: Array.isArray(op.entry.links)
+          ? op.entry.links.filter((l) => l && typeof l.label === 'string' && l.label.trim()).slice(0, 4)
+          : undefined,
+        bullets: Array.isArray(op.entry.bullets)
+          ? op.entry.bullets.filter((b): b is string => typeof b === 'string' && !!b.trim()).map((b) => b.trim().replace(/^[•\-*]\s+/, '').slice(0, 450)).slice(0, 10)
+          : [],
+        techStack: op.entry.techStack?.trim().slice(0, 320) || undefined,
+      };
+      if (!cleaned.title) continue;
+      let sec = sections.find((s): s is Extract<ResumeSection, { kind: 'entries' }> => (
+        s.kind === 'entries' && matchesHeading(s.heading, heading)
+      ));
+      if (!sec) {
+        sec = { kind: 'entries', heading, entries: [] };
+        sections.push(sec);
+      }
+      if (op.position === 'bottom') sec.entries.push(cleaned);
+      else sec.entries.unshift(cleaned);
+      applied += 1;
+    } else if (op.type === 'update_entry' && typeof op.entryTitle === 'string' && op.entryTitle.trim()) {
+      const needle = op.entryTitle.trim();
+      for (const sec of sections) {
+        if (sec.kind !== 'entries' || !matchesHeading(sec.heading, op.sectionHeading)) continue;
+        const entry = sec.entries.find((e) => matchesTitle(e.title, needle));
+        if (!entry) continue;
+        if (typeof op.title === 'string' && op.title.trim()) entry.title = op.title.trim().slice(0, 140);
+        if (typeof op.subtitle === 'string') entry.subtitle = op.subtitle.trim().slice(0, 180) || undefined;
+        if (typeof op.date === 'string') entry.date = op.date.trim().slice(0, 60) || undefined;
+        if (typeof op.location === 'string') entry.location = op.location.trim().slice(0, 80) || undefined;
+        if (Array.isArray(op.bullets)) {
+          entry.bullets = op.bullets
+            .filter((b): b is string => typeof b === 'string' && !!b.trim())
+            .map((b) => b.trim().replace(/^[•\-*]\s+/, '').slice(0, 450))
+            .slice(0, 10);
+        }
+        if (typeof op.techStack === 'string') entry.techStack = op.techStack.trim().slice(0, 320) || undefined;
+        applied += 1;
+        break;
+      }
+    } else if (op.type === 'remove_entry' && typeof op.entryTitle === 'string' && op.entryTitle.trim()) {
+      const needle = op.entryTitle.trim();
+      for (const sec of sections) {
+        if (sec.kind !== 'entries' || !matchesHeading(sec.heading, op.sectionHeading)) continue;
+        const before = sec.entries.length;
+        sec.entries = sec.entries.filter((e) => !matchesTitle(e.title, needle));
+        if (sec.entries.length < before) {
+          applied += 1;
+          break;
+        }
+      }
+    } else if (op.type === 'reorder_sections' && Array.isArray(op.order)) {
+      const order = op.order.map((h) => String(h).toLowerCase().trim()).filter(Boolean);
+      const rank = (heading: string) => {
+        const idx = order.findIndex((o) => matchesHeading(heading, o));
+        return idx >= 0 ? idx : order.length + 1;
+      };
+      sections.sort((a, b) => rank(a.heading) - rank(b.heading));
+      applied += 1;
+    }
+  }
+
+  return {
+    resumeData: { ...base, summary, sections },
+    applied,
+  };
+}
+
+/** Collects boldable tech-stack terms from project/entry sections so highlighting is instant and deterministic. */
+export function extractTechStackPhrases(resume: StructuredResume, sectionFilter = 'project'): string[] {
+  const terms = new Set<string>();
+  for (const sec of resume.sections) {
+    if (sec.kind !== 'entries' || !matchesHeading(sec.heading, sectionFilter)) continue;
+    for (const entry of sec.entries) {
+      if (entry.techStack) {
+        for (const item of entry.techStack.split(/[,;|]+/)) {
+          const cleaned = stripInlineBold(item).trim();
+          if (cleaned.length >= 2) terms.add(cleaned);
+        }
+      }
+      // Also highlight well-known tools/languages mentioned in project bullets.
+      for (const bullet of entry.bullets) {
+        const matches = stripInlineBold(bullet).match(/\b(?:React(?:\.js|JS)?|Next\.js|Node\.js|NodeJS|Express(?:\.js)?|TypeScript|JavaScript|Python|Java(?:\s+Swing)?|C\+\+|MySQL|MongoDB(?:\s+Atlas)?|PostgreSQL|Postgres|Docker|Jenkins|Terraform|Ansible|Nagios|Nginx|AWS|GCP|Vercel|Render|Razorpay|Google\s+API|OAuth(?:\s+2\.0)?|REST(?:ful)?\s+API|CI\/CD|Tailwind(?:\s+CSS)?|HTML5?|CSS3?|SQL|NoSQL|Redis|LangGraph(?:\.js)?|LangChain(?:\.js)?|Gemini|Git(?:Hub)?|\d+%|\d+\+?)\b/gi);
+        if (matches) {
+          for (const m of matches) {
+            if (m.length >= 2) terms.add(m);
+          }
+        }
+      }
+    }
+  }
+  return [...terms];
+}
+
+/**
+ * Deterministic offline fallback parser used only when every Gemini model is overloaded (503/timeout).
+ * Preserves name, contacts, Skills rows, and entry sections from extracted PDF text plus real hyperlinks.
+ */
+export function parseResumeTextFallback(
+  plainText: string,
+  pdfLinks: Array<{ label: string; url: string }> = [],
+): StructuredResume | null {
+  const lines = plainText
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (lines.length < 3) return null;
+
+  const headingRe = /^(SUMMARY|PROFILE|OBJECTIVE|TECHNICAL\s+SKILLS|SKILLS|EXPERIENCE|WORK\s+EXPERIENCE|INTERNSHIPS?|PROJECTS?|TRAINING|CERTIFICATIONS?|CERTIFICATES?|ACHIEVEMENTS?|AWARDS?|EDUCATION|PUBLICATIONS?)\s*:?$/i;
+  const firstSectionIdx = lines.findIndex((line) => headingRe.test(line));
+  const headerLines = firstSectionIdx > 0 ? lines.slice(0, firstSectionIdx) : lines.slice(0, 4);
+  const name = headerLines[0].slice(0, 100);
+  if (!name) return null;
+
+  const findUrl = (hint: string) => pdfLinks.find((l) => l.url.toLowerCase().includes(hint) || l.label.toLowerCase().includes(hint))?.url;
+  const headerJoined = headerLines.slice(1).join(' | ');
+  const contacts: ResumeContact[] = [];
+  const emailMatch = headerJoined.match(/[\w.+-]+@[\w.-]+\.\w+/);
+  if (emailMatch) contacts.push({ label: 'Email', value: emailMatch[0], url: `mailto:${emailMatch[0]}` });
+  const linkedinMatch = headerJoined.match(/linkedin\.com\/[\w\-/]+/i);
+  if (linkedinMatch) contacts.push({ label: 'LinkedIn', value: linkedinMatch[0], url: findUrl('linkedin') ?? `https://${linkedinMatch[0]}` });
+  const githubMatch = headerJoined.match(/github\.com\/[\w\-/]+/i);
+  if (githubMatch) contacts.push({ label: 'GitHub', value: githubMatch[0], url: findUrl('github') ?? `https://${githubMatch[0]}` });
+  const phoneMatch = headerJoined.match(/(?:\+?\d[\d\s\-]{8,15}\d)/);
+  if (phoneMatch) contacts.push({ label: 'Mobile', value: phoneMatch[0].trim() });
+
+  const bodyLines = firstSectionIdx >= 0 ? lines.slice(firstSectionIdx) : lines.slice(headerLines.length);
+  const sections: ResumeSection[] = [];
+  let summary: string | undefined;
+  let currentHeading = '';
+  let buffer: string[] = [];
+
+  const dateRe = /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z']*\.?\s*\d{2,4}(?:\s*[–\-—]\s*(?:Present|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z']*\.?\s*\d{2,4}))?)$/i;
+
+  const flushSection = () => {
+    if (!currentHeading || !buffer.length) return;
+    if (/^(SUMMARY|PROFILE|OBJECTIVE)$/i.test(currentHeading)) {
+      summary = buffer.join(' ').slice(0, 600);
+      return;
+    }
+    if (/SKILLS/i.test(currentHeading)) {
+      const skills: ResumeSkillRow[] = [];
+      for (const line of buffer) {
+        const cleaned = line.replace(/^[•\-*]\s*/, '').trim();
+        const colonIdx = cleaned.indexOf(':');
+        if (colonIdx > 0 && colonIdx < 45) {
+          skills.push({
+            category: cleaned.slice(0, colonIdx).replace(/:+\s*$/, '').trim(),
+            items: cleaned.slice(colonIdx + 1).trim(),
+          });
+        } else if (cleaned) {
+          skills.push({ category: 'Skills', items: cleaned });
+        }
+      }
+      if (skills.length) sections.push({ kind: 'skills', heading: currentHeading, skills: skills.slice(0, 14) });
+      return;
+    }
+
+    const entries: ResumeEntry[] = [];
+    for (const rawLine of buffer) {
+      const isBullet = /^[•\-*]\s*/.test(rawLine);
+      const cleaned = rawLine.replace(/^[•\-*]\s*/, '').trim();
+      if (!cleaned) continue;
+      if (isBullet && entries.length > 0) {
+        if (/^tech\s*stack\s*:/i.test(cleaned)) {
+          entries[entries.length - 1].techStack = cleaned.replace(/^tech\s*stack\s*:\s*/i, '').trim();
+        } else {
+          entries[entries.length - 1].bullets.push(cleaned);
+        }
+        continue;
+      }
+      const dateMatch = cleaned.match(dateRe);
+      const date = dateMatch ? dateMatch[1].trim() : undefined;
+      const withoutDate = date ? cleaned.slice(0, dateMatch!.index).trim() : cleaned;
+      const segments = withoutDate.split('|').map((s) => s.trim()).filter(Boolean);
+      const title = segments[0] || cleaned;
+      const extraLinks = segments.slice(1)
+        .filter((s) => /^(github|live|demo|certificate|verify)$/i.test(s))
+        .map((label) => ({ label, url: pdfLinks.find((l) => l.label.toLowerCase() === label.toLowerCase())?.url }));
+      const subtitleParts = segments.slice(1).filter((s) => !/^(github|live|demo|certificate|verify)$/i.test(s));
+      if (entries.length > 0 && !date && !extraLinks.length && cleaned.length < 95 && /education/i.test(currentHeading) && !entries[entries.length - 1].subtitle) {
+        entries[entries.length - 1].subtitle = cleaned;
+      } else {
+        entries.push({
+          title,
+          subtitle: subtitleParts.length ? subtitleParts.join(' | ') : undefined,
+          date,
+          links: extraLinks.length ? extraLinks : undefined,
+          bullets: [],
+        });
+      }
+    }
+    if (entries.length) sections.push({ kind: 'entries', heading: currentHeading, entries: entries.slice(0, 14) });
+  };
+
+  for (const line of bodyLines) {
+    if (headingRe.test(line)) {
+      flushSection();
+      currentHeading = line.replace(/:$/, '').trim();
+      buffer = [];
+    } else {
+      buffer.push(line);
+    }
+  }
+  flushSection();
+
+  if (!sections.length) return null;
+  return { name, contacts, summary, sections };
 }

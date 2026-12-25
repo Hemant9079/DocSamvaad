@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  applyResumePatches,
   DEFAULT_RESUME_STYLE,
   ensureSelectedKeywordsIncluded,
   escapeLatex,
+  escapeLatexRich,
+  extractTechStackPhrases,
   normalizeEntryLayout,
   normalizeHexColor,
+  parseInlineBold,
+  parseResumeTextFallback,
   renderResumeLatex,
+  stripInlineBold,
   structuredResumeToPlainText,
   validateStructuredResume,
 } from '../lib/resume-document.ts';
@@ -175,5 +181,110 @@ describe('buildResumeDocxBytes', () => {
     assert.ok(text.includes('11906')); // A4 width in twips
     assert.ok(text.includes('Python &amp; JS'));
     assert.ok(text.includes('Georgia'));
+  });
+});
+
+describe('inline bold highlights', () => {
+  it('converts **bold** segments consistently across LaTeX, PDF, DOCX, and plain text', () => {
+    const richResume: StructuredResume = {
+      ...SAMPLE_RESUME,
+      sections: [
+        {
+          kind: 'entries',
+          heading: 'Projects',
+          entries: [
+            {
+              title: 'DocSamvaad',
+              bullets: ['Cut latency by **42%** using **Redis & Docker**.'],
+              techStack: '**Next.js**, PostgreSQL',
+            },
+          ],
+        },
+      ],
+    };
+
+    assert.deepEqual(parseInlineBold('Cut **42%** fast'), [
+      { text: 'Cut ', bold: false },
+      { text: '42%', bold: true },
+      { text: ' fast', bold: false },
+    ]);
+    assert.equal(stripInlineBold('Cut **42%** fast'), 'Cut 42% fast');
+    assert.equal(escapeLatexRich('By **42%** & **A_B**'), 'By \\textbf{42\\%} \\& \\textbf{A\\_B}');
+
+    const tex = renderResumeLatex(richResume, DEFAULT_RESUME_STYLE);
+    assert.ok(tex.includes('\\textbf{42\\%}'));
+    assert.ok(tex.includes('\\textbf{Redis \\& Docker}'));
+
+    const pdfText = new TextDecoder('latin1').decode(buildResumePdfBytes(richResume, DEFAULT_RESUME_STYLE));
+    assert.ok(pdfText.includes('/F2 9.96 Tf 0 0 0 rg'));
+    assert.ok(pdfText.includes('(42%) Tj'));
+    assert.ok(!pdfText.includes('**42%**'));
+
+    const docxText = new TextDecoder('utf-8').decode(buildResumeDocxBytes(richResume, DEFAULT_RESUME_STYLE));
+    assert.ok(docxText.includes('<w:b/>'));
+    assert.ok(docxText.includes('42%'));
+    assert.ok(!docxText.includes('**42%**'));
+  });
+
+  it('applies fast surgical resume patches without losing unrelated sections', () => {
+    const patched = applyResumePatches(SAMPLE_RESUME, [
+      { type: 'bold_phrases', sectionHeading: 'Projects', phrases: ['Razorpay', '100% uptime'] },
+      { type: 'replace_text', find: 'Online-Grocery-Store', replace: 'GroceryHub' },
+      {
+        type: 'add_entry',
+        sectionHeading: 'Projects',
+        position: 'top',
+        entry: { title: 'DocSamvaad', date: 'Dec 2026', bullets: ['Built **RAG** workspace.'], techStack: 'Next.js' },
+      },
+      { type: 'upsert_skill', category: 'DevOps:', items: 'Docker, Jenkins, Kubernetes' },
+    ]);
+
+    assert.equal(patched.applied, 4);
+    assert.equal(patched.resumeData.sections.length, 3); // Education preserved!
+    const projects = patched.resumeData.sections.find((s) => s.heading === 'Projects');
+    assert.ok(projects && projects.kind === 'entries');
+    assert.equal(projects.entries[0].title, 'DocSamvaad');
+    assert.equal(projects.entries[1].title, 'GroceryHub');
+    assert.ok(projects.entries[1].bullets[0].includes('**Razorpay**'));
+    assert.ok(projects.entries[1].bullets[0].includes('**100% uptime**'));
+    const skills = patched.resumeData.sections.find((s) => s.kind === 'skills');
+    assert.ok(skills && skills.kind === 'skills');
+    assert.equal(skills.skills[1].items, 'Docker, Jenkins, Kubernetes');
+
+    const extracted = extractTechStackPhrases(SAMPLE_RESUME, 'project');
+    assert.ok(extracted.includes('React'));
+    assert.ok(extracted.includes('Docker'));
+    const boldedBySpace = applyResumePatches(SAMPLE_RESUME, [
+      { type: 'bold_phrases', sectionHeading: 'Projects', entryTitle: 'Online Grocery Store', phrases: ['React'] },
+    ]);
+    assert.equal(boldedBySpace.applied, 1);
+  });
+
+  it('falls back to deterministic offline parsing when Gemini is overloaded', () => {
+    const raw = `
+Hemant Kumar
+LinkedIn: LinkedIn.com/in/hemant-prajapat15/ | Email: hkumar954995@gmail.com | GitHub: GitHub.com/Hemant9079
+SKILLS
+• Languages: C++, Java, JavaScript
+• DevOps: Docker, Jenkins
+PROJECTS
+Online-Grocery-Store | GitHub | Live Jan 2026 – Feb 2026
+• Built full-stack e-commerce app with React and Node.js.
+• Tech Stack: React, Node.js, Docker
+EDUCATION
+Lovely Professional University Aug 2023 – Present
+Bachelor of Technology - CSE; CGPA: 7.12
+    `;
+    const parsed = parseResumeTextFallback(raw, [
+      { label: 'GitHub', url: 'https://github.com/example/store' },
+    ]);
+    assert.ok(parsed);
+    assert.equal(parsed.name, 'Hemant Kumar');
+    assert.ok(parsed.contacts.some((c) => c.label === 'Email' && c.value === 'hkumar954995@gmail.com'));
+    assert.ok(parsed.sections.some((s) => s.kind === 'skills'));
+    const projects = parsed.sections.find((s) => s.heading === 'PROJECTS');
+    assert.ok(projects && projects.kind === 'entries');
+    assert.equal(projects.entries[0].title, 'Online-Grocery-Store');
+    assert.equal(projects.entries[0].techStack, 'React, Node.js, Docker');
   });
 });

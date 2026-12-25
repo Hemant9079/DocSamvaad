@@ -9,12 +9,15 @@ import {
 import { latexToPlainText } from '@/lib/latex';
 import type { DiffLine } from '@/lib/latex';
 import {
-  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, normalizeEntryLayout, renderResumeLatex, structuredResumeToPlainText,
+  ACCENT_PRESETS, DEFAULT_RESUME_STYLE, normalizeEntryLayout, parseInlineBold, renderResumeLatex, structuredResumeToPlainText,
 } from '@/lib/resume-document';
 import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
 import { compareResume, safeFileSlug } from '@/lib/study';
 import type { ResumeComparison, ResumeReview } from '@/lib/study';
+import { AiAssistantPanel } from './ai-assistant';
+import type { AssistantChatMessage, TailoredLatexResponse } from './ai-assistant';
+import type { Dispatch, SetStateAction } from 'react';
 
 type MatchSnapshot = {
   id: string;
@@ -25,27 +28,15 @@ type MatchSnapshot = {
   missingCount: number;
 };
 
-type TailoredLatexResponse = {
-  latex: string;
-  changesSummary: string[];
-  mode: 'preserve' | 'template';
-  preambleLocked: boolean;
-  warnings: string[];
-  diff: DiffLine[];
-  resumeData?: StructuredResume;
-  style?: ResumeStyle;
-  readDirectlyFromPdf?: boolean;
-  addedKeywords?: string[];
-  afterPercent: number | null;
-};
-
 const DRAFT_RESUME_KEY = 'docsamvaad:resume-draft';
-const DRAFT_JD_KEY = 'docsamvaad:jd-draft';
 const MATCH_HISTORY_KEY = 'docsamvaad:match-history';
-const TEX_SOURCE_KEY = 'docsamvaad:resume-tex';
-const TEX_NAME_KEY = 'docsamvaad:resume-tex-name';
-const STYLE_KEY = 'docsamvaad:resume-style';
 const MAX_TEX_BYTES = 100_000;
+
+function renderRichText(text: string) {
+  return parseInlineBold(text).map((seg, idx) => (
+    seg.bold ? <strong key={idx}>{seg.text}</strong> : <span key={idx}>{seg.text}</span>
+  ));
+}
 
 function readStorage<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -169,7 +160,7 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
           <div className="cv-preview-heading" style={{ color: style.accentColor, borderColor: style.accentColor }}>
             Summary
           </div>
-          <p>{data.summary}</p>
+          <p>{renderRichText(data.summary)}</p>
         </div>
       )}
 
@@ -216,9 +207,9 @@ function ResumeLivePreview({ data, style }: { data: StructuredResume; style: Res
                 )}
                 {(entry.bullets.length > 0 || entry.techStack) && (
                   <ul className="cv-preview-bullets">
-                    {entry.bullets.map((bullet, bIdx) => <li key={bIdx}>{bullet}</li>)}
+                    {entry.bullets.map((bullet, bIdx) => <li key={bIdx}>{renderRichText(bullet)}</li>)}
                     {entry.techStack && (
-                      <li><strong>Tech Stack:</strong> {entry.techStack}</li>
+                      <li><strong>Tech Stack:</strong> {renderRichText(entry.techStack)}</li>
                     )}
                   </ul>
                 )}
@@ -241,6 +232,28 @@ export function ResumePanel({
   onResumeChange,
   onUpload,
   onRemoveResume,
+  description,
+  onDescriptionChange,
+  texSource,
+  onTexSourceChange,
+  texName,
+  onTexNameChange,
+  style,
+  onStyleChange,
+  tailored,
+  onTailoredChange,
+  cvFileName,
+  onCvFileNameChange,
+  savedHistory,
+  onSavedHistoryChange,
+  resumeEdited,
+  onResumeEditedChange,
+  assistantMessages,
+  assistantBusy,
+  undoCount,
+  onAssistantSend,
+  onAssistantUndo,
+  onAssistantClear,
 }: {
   resume: string;
   resumeName: string;
@@ -250,80 +263,73 @@ export function ResumePanel({
   onResumeChange: (value: string) => void;
   onUpload: (file: File | undefined) => void;
   onRemoveResume: () => void;
+  description: string;
+  onDescriptionChange: (value: string) => void;
+  texSource: string;
+  onTexSourceChange: (value: string) => void;
+  texName: string;
+  onTexNameChange: (value: string) => void;
+  style: ResumeStyle;
+  onStyleChange: Dispatch<SetStateAction<ResumeStyle>>;
+  tailored: TailoredLatexResponse | null;
+  onTailoredChange: Dispatch<SetStateAction<TailoredLatexResponse | null>>;
+  cvFileName: string;
+  onCvFileNameChange: (value: string) => void;
+  savedHistory: boolean;
+  onSavedHistoryChange: (value: boolean) => void;
+  resumeEdited: boolean;
+  onResumeEditedChange: (value: boolean) => void;
+  assistantMessages: AssistantChatMessage[];
+  assistantBusy: boolean;
+  undoCount: number;
+  onAssistantSend: (text: string) => void;
+  onAssistantUndo: () => void;
+  onAssistantClear: () => void;
 }) {
   const resumeInput = useRef<HTMLInputElement>(null);
   const texInput = useRef<HTMLInputElement>(null);
-  const [description, setDescription] = useState('');
   const [match, setMatch] = useState<ResumeComparison | null>(null);
   const [history, setHistory] = useState<MatchSnapshot[]>([]);
   const [review, setReview] = useState<ResumeReview | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState('');
 
-  // LaTeX tailor & styling state
-  const [texSource, setTexSource] = useState('');
-  const [texName, setTexName] = useState('');
+  // LaTeX tailor & styling local UI state
   const [texError, setTexError] = useState('');
   const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
   const [customKeyword, setCustomKeyword] = useState('');
-  const [style, setStyle] = useState<ResumeStyle>(DEFAULT_RESUME_STYLE);
   const [tailoring, setTailoring] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
   const [tailorError, setTailorError] = useState('');
-  const [tailored, setTailored] = useState<TailoredLatexResponse | null>(null);
   const [latexView, setLatexView] = useState<'preview' | 'diff' | 'source'>('preview');
   const [copiedTex, setCopiedTex] = useState(false);
-  const [resumeEdited, setResumeEdited] = useState(false);
   const [savingHistory, setSavingHistory] = useState(false);
-  const [savedHistory, setSavedHistory] = useState(false);
-  const [cvFileName, setCvFileName] = useState('tailored-resume');
 
   const hydratedRef = useRef(false);
 
   useEffect(() => {
     if (hydratedRef.current) return;
     hydratedRef.current = true;
-    const savedJd = readStorage<string>(DRAFT_JD_KEY, '');
-    if (savedJd) setDescription(savedJd);
     if (!resume) {
       const savedDraft = readStorage<string>(DRAFT_RESUME_KEY, '');
       if (savedDraft) onResumeChange(savedDraft);
     }
-    const savedTex = readStorage<string>(TEX_SOURCE_KEY, '');
-    const savedTexName = readStorage<string>(TEX_NAME_KEY, '');
-    if (savedTex) {
-      setTexSource(savedTex);
-      setTexName(savedTexName || 'resume.tex');
-    }
-    const savedStyle = readStorage<Partial<ResumeStyle> | null>(STYLE_KEY, null);
-    if (savedStyle) setStyle({ ...DEFAULT_RESUME_STYLE, ...savedStyle });
     setHistory(readStorage<MatchSnapshot[]>(MATCH_HISTORY_KEY, []));
   }, [resume, onResumeChange]);
-
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    writeStorage(DRAFT_JD_KEY, description);
-  }, [description]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
     if (!resumeName) writeStorage(DRAFT_RESUME_KEY, resume);
   }, [resume, resumeName]);
 
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    writeStorage(TEX_SOURCE_KEY, texSource);
-    writeStorage(TEX_NAME_KEY, texName);
-  }, [texSource, texName]);
-
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    writeStorage(STYLE_KEY, style);
-  }, [style]);
-
-  useEffect(() => {
-    setResumeEdited(false);
-  }, [resumeName]);
+  const setDescription = onDescriptionChange;
+  const setTexSource = onTexSourceChange;
+  const setTexName = onTexNameChange;
+  const setStyle = onStyleChange;
+  const setTailored = onTailoredChange;
+  const setCvFileName = onCvFileNameChange;
+  const setSavedHistory = onSavedHistoryChange;
+  const setResumeEdited = onResumeEditedChange;
 
   const effectiveResumeText = texSource ? latexToPlainText(texSource) : resume;
   const canCompare = Boolean(effectiveResumeText.trim() && description.trim());
@@ -982,24 +988,42 @@ export function ResumePanel({
                         </button>
                       </div>
 
-                      {latexView === 'preview' && tailored.resumeData ? (
-                        <ResumeLivePreview data={tailored.resumeData} style={style} />
-                      ) : latexView === 'diff' && tailored.diff.length > 0 ? (
-                        <pre className="latex-diff">
-                          {tailored.diff.filter((line) => line.type !== 'same').length === 0 ? (
-                            <div className="diff-line same">No lines changed.</div>
-                          ) : (
-                            tailored.diff.map((line, idx) => (
-                              <div key={idx} className={`diff-line ${line.type}`}>
-                                <span>{line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}</span>
-                                <code>{line.text || ' '}</code>
-                              </div>
-                            ))
+                      <div className="cv-editor-split">
+                        <div className={assistantBusy ? 'cv-editor-main updating' : 'cv-editor-main'}>
+                          {assistantBusy && (
+                            <div className="cv-updating-badge" role="status">
+                              Updating live preview…
+                            </div>
                           )}
-                        </pre>
-                      ) : (
-                        <pre className="code-block latex-code"><code>{currentLatex}</code></pre>
-                      )}
+                          {latexView === 'preview' && tailored.resumeData ? (
+                            <ResumeLivePreview data={tailored.resumeData} style={style} />
+                          ) : latexView === 'diff' && tailored.diff.length > 0 ? (
+                            <pre className="latex-diff">
+                              {tailored.diff.filter((line) => line.type !== 'same').length === 0 ? (
+                                <div className="diff-line same">No lines changed.</div>
+                              ) : (
+                                tailored.diff.map((line, idx) => (
+                                  <div key={idx} className={`diff-line ${line.type}`}>
+                                    <span>{line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '}</span>
+                                    <code>{line.text || ' '}</code>
+                                  </div>
+                                ))
+                              )}
+                            </pre>
+                          ) : (
+                            <pre className="code-block latex-code"><code>{currentLatex}</code></pre>
+                          )}
+                        </div>
+                        <AiAssistantPanel
+                          messages={assistantMessages}
+                          busy={assistantBusy}
+                          undoCount={undoCount}
+                          hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
+                          onSend={onAssistantSend}
+                          onUndo={onAssistantUndo}
+                          onClear={onAssistantClear}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1049,6 +1073,20 @@ export function ResumePanel({
                 <ol className="md-list">{review.interviewQuestions.map((q, i) => <li key={i}>{q}</li>)}</ol>
               </div>
             )}
+          </div>
+        )}
+
+        {!tailored && (
+          <div className="assistant-standalone-wrap">
+            <AiAssistantPanel
+              messages={assistantMessages}
+              busy={assistantBusy}
+              undoCount={undoCount}
+              hasCv={Boolean(resume.trim() || texSource.trim())}
+              onSend={onAssistantSend}
+              onUndo={onAssistantUndo}
+              onClear={onAssistantClear}
+            />
           </div>
         )}
 
