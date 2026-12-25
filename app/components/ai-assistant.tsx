@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowUp, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowUp, Database, FileText, History as HistoryIcon, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import type { DiffLine } from '@/lib/latex';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 
@@ -26,6 +26,14 @@ export type CvUndoSnapshot = {
   cvFileName: string;
 };
 
+export type AssistantSourceItem = {
+  kind: 'pdf' | 'history';
+  label: string;
+  excerpt: string;
+  documentId?: string;
+  page?: number;
+};
+
 export type AssistantChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -33,14 +41,15 @@ export type AssistantChatMessage = {
   changes?: string[];
   warnings?: string[];
   actions?: string[];
+  sources?: AssistantSourceItem[];
   error?: boolean;
 };
 
 const QUICK_PROMPTS = [
   'Highlight key metrics in my projects',
+  'Search my PDFs & History for project details',
   'Make spacing compact to fit 1 page',
   'Change accent to navy & download PDF',
-  'Save this CV to History',
 ];
 
 type PanelProps = {
@@ -48,6 +57,8 @@ type PanelProps = {
   busy: boolean;
   undoCount: number;
   hasCv: boolean;
+  ragEnabled: boolean;
+  onToggleRag: () => void;
   onSend: (text: string) => void;
   onUndo: () => void;
   onClear: () => void;
@@ -58,6 +69,8 @@ export function AiAssistantPanel({
   busy,
   undoCount,
   hasCv,
+  ragEnabled,
+  onToggleRag,
   onSend,
   onUndo,
   onClear,
@@ -92,6 +105,16 @@ export function AiAssistantPanel({
           <span className="count">{hasCv ? 'CV connected' : 'Workspace'}</span>
         </div>
         <div className="assistant-header-actions">
+          <button
+            type="button"
+            className={ragEnabled ? 'rag-toggle active' : 'rag-toggle'}
+            aria-pressed={ragEnabled}
+            title="Always search your uploaded PDFs & Saved History (RAG) before editing"
+            disabled={busy}
+            onClick={onToggleRag}
+          >
+            <Database size={12} /> {ragEnabled ? 'RAG On' : 'RAG Auto'}
+          </button>
           {undoCount > 0 && (
             <button
               type="button"
@@ -149,6 +172,19 @@ export function AiAssistantPanel({
               {msg.actions && msg.actions.length > 0 && (
                 <div className="assistant-action-pills">
                   {msg.actions.map((act, idx) => <span key={idx}>{act}</span>)}
+                </div>
+              )}
+              {msg.sources && msg.sources.length > 0 && (
+                <div className="assistant-sources">
+                  {msg.sources.map((src, idx) => (
+                    <details key={idx} className="assistant-source-chip">
+                      <summary>
+                        {src.kind === 'pdf' ? <FileText size={11} /> : <HistoryIcon size={11} />}
+                        <span>{src.label}</span>
+                      </summary>
+                      <p>{src.excerpt}</p>
+                    </details>
+                  ))}
                 </div>
               )}
               {msg.warnings && msg.warnings.map((warn, idx) => (

@@ -14,7 +14,7 @@ import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
 import { compareResume, MAX_PDF_BYTES, safeFileSlug } from '@/lib/study';
 import type { Answer, ChatSection, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
-import type { AssistantChatMessage, CvUndoSnapshot, TailoredLatexResponse } from './components/ai-assistant';
+import type { AssistantChatMessage, AssistantSourceItem, CvUndoSnapshot, TailoredLatexResponse } from './components/ai-assistant';
 import { HistoryPanel } from './components/history-panel';
 import { MarkdownAnswer } from './components/markdown';
 import { PdfPreview } from './components/pdf-preview';
@@ -221,6 +221,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [cvUndoStack, setCvUndoStack] = useState<CvUndoSnapshot[]>([]);
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
   const [assistantBusy, setAssistantBusy] = useState(false);
+  const [ragEnabled, setRagEnabled] = useState(false);
   const cvDraftsHydrated = useRef(false);
 
   const current = sections[section];
@@ -662,6 +663,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           cvFileName,
           style: cvStyle,
           useUploadedPdf: !tailored?.resumeData && activeMode !== 'preserve' && Boolean(resumeName) && !resumeEdited,
+          useRag: ragEnabled ? true : undefined,
           workspaceSummary: {
             notesDocs: chats.notes.documents.map((d) => d.name),
             faqDocs: chats.faq.documents.map((d) => d.name),
@@ -686,6 +688,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         saveToHistory?: boolean;
         navigate?: 'notes' | 'faq' | 'resume' | 'history' | 'study';
         warnings?: string[];
+        sources?: AssistantSourceItem[];
       };
 
       const willMutate = Boolean(data.updatedResume || data.updatedLatex || data.stylePatch || data.detectedStyle || data.cvFileName);
@@ -819,6 +822,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           changes: data.changes,
           warnings: data.warnings,
           actions,
+          sources: data.sources,
         },
       ]);
     } catch (err) {
@@ -1336,6 +1340,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               assistantMessages={assistantMessages}
               assistantBusy={assistantBusy}
               undoCount={cvUndoStack.length}
+              ragEnabled={ragEnabled}
+              onToggleRag={() => setRagEnabled((prev) => !prev)}
               onAssistantSend={(text) => void runAssistant(text)}
               onAssistantUndo={handleUndoAssistant}
               onAssistantClear={() => setAssistantMessages([])}

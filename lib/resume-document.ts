@@ -587,12 +587,14 @@ export function validateStructuredResume(raw: unknown): StructuredResume | null 
 }
 
 export type ResumePatchOp =
-  | { type: 'bold_phrases'; phrases: string[]; sectionHeading?: string; entryTitle?: string }
+  | { type: 'bold_phrases'; phrases: string[]; sectionHeading?: string; entryTitle?: string; targetId?: string }
   | { type: 'replace_text'; find: string; replace: string }
   | { type: 'update_summary'; summary: string }
+  | { type: 'update_bullet'; targetId: string; text: string }
   | { type: 'upsert_skill'; category: string; items: string; sectionHeading?: string }
   | {
     type: 'update_entry';
+    targetId?: string;
     sectionHeading?: string;
     entryTitle: string;
     title?: string;
@@ -603,8 +605,58 @@ export type ResumePatchOp =
     techStack?: string;
   }
   | { type: 'add_entry'; sectionHeading: string; entry: ResumeEntry; position?: 'top' | 'bottom' }
-  | { type: 'remove_entry'; sectionHeading?: string; entryTitle: string }
+  | { type: 'remove_entry'; targetId?: string; sectionHeading?: string; entryTitle: string }
   | { type: 'reorder_sections'; order: string[] };
+
+export type ResumeIndexLine = {
+  id: string;
+  kind: 'section' | 'skill' | 'entry' | 'bullet' | 'techStack';
+  label: string;
+};
+
+/**
+ * Assigns deterministic target IDs (S0, S1.E0, S1.E0.B1) so the AI Assistant
+ * edits the exact bullet/entry the user meant instead of guessing from titles.
+ */
+export function buildResumeIndex(resume: StructuredResume): ResumeIndexLine[] {
+  const lines: ResumeIndexLine[] = [];
+  if (resume.summary) {
+    lines.push({ id: 'SUMMARY', kind: 'section', label: resume.summary.slice(0, 180) });
+  }
+  resume.sections.forEach((sec, sIdx) => {
+    const sid = `S${sIdx}`;
+    lines.push({ id: sid, kind: 'section', label: `${sec.heading} (${sec.kind})` });
+    if (sec.kind === 'skills') {
+      sec.skills.forEach((row, kIdx) => {
+        lines.push({ id: `${sid}.K${kIdx}`, kind: 'skill', label: `${row.category}: ${row.items}` });
+      });
+    } else {
+      sec.entries.forEach((entry, eIdx) => {
+        const eid = `${sid}.E${eIdx}`;
+        lines.push({ id: eid, kind: 'entry', label: `${entry.title}${entry.date ? ` (${entry.date})` : ''}` });
+        entry.bullets.forEach((bullet, bIdx) => {
+          lines.push({ id: `${eid}.B${bIdx}`, kind: 'bullet', label: bullet });
+        });
+        if (entry.techStack) {
+          lines.push({ id: `${eid}.T`, kind: 'techStack', label: entry.techStack });
+        }
+      });
+    }
+  });
+  return lines;
+}
+
+function parseEntryTarget(targetId?: string): { sIdx: number; eIdx: number; bIdx?: number; isTech?: boolean } | null {
+  if (!targetId) return null;
+  const m = targetId.trim().toUpperCase().match(/^S(\d+)\.E(\d+)(?:\.(B(\d+)|T))?$/);
+  if (!m) return null;
+  return {
+    sIdx: Number(m[1]),
+    eIdx: Number(m[2]),
+    bIdx: m[4] !== undefined ? Number(m[4]) : undefined,
+    isTech: m[3] === 'T',
+  };
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -694,18 +746,38 @@ export function applyResumePatches(
 
   for (const op of ops) {
     if (!op || typeof op !== 'object') continue;
-    if (op.type === 'bold_phrases' && Array.isArray(op.phrases)) {
-      let opHit = false;
-      const entryFilter = op.entryTitle?.trim();
-      if (summary && (!op.sectionHeading || /summary/i.test(op.sectionHeading)) && !entryFilter) {
-        const res = boldPhrasesInText(summary, op.phrases);
-        if (res.changed) { summary = res.next; opHit = true; }
+    if (op.type === 'update_bullet' && typeof op.targetId === 'string' && typeof op.text === 'string') {
+      const target = parseEntryTarget(op.targetId);
+      const cleaned = op.text.trim().replace(/^[•\-*]\s+/, '').slice(0, 450);
+      if (target && cleaned) {
+        const sec = sections[target.sIdx];
+        if (sec && sec.kind === 'entries') {
+          const entry = sec.entries[target.eIdx];
+          if (entry) {
+            if (target.isTech) {
+              entry.techStack = cleaned.slice(0, 320);
+              applied += 1;
+            } else if (target.bIdx !== undefined && target.bIdx >= 0 && target.bIdx < entry.bullets.length) {
+              entry.bullets[target.bIdx] = cleaned;
+              applied += 1;
+            }
+          }
+        }
       }
-      for (const sec of sections) {
-        if (!matchesHeading(sec.heading, op.sectionHeading)) continue;
-        if (sec.kind === 'entries') {
-          for (const entry of sec.entries) {
-            if (entryFilter && !matchesTitle(entry.title, entryFilter)) continue;
+    } else if (op.type === 'bold_phrases' && Array.isArray(op.phrases)) {
+      let opHit = false;
+      const target = parseEntryTarget(op.targetId);
+      if (target) {
+        const sec = sections[target.sIdx];
+        const entry = sec && sec.kind === 'entries' ? sec.entries[target.eIdx] : undefined;
+        if (entry) {
+          if (target.isTech && entry.techStack) {
+            const res = boldPhrasesInText(entry.techStack, op.phrases);
+            if (res.changed) { entry.techStack = res.next; opHit = true; }
+          } else if (target.bIdx !== undefined && entry.bullets[target.bIdx] !== undefined) {
+            const res = boldPhrasesInText(entry.bullets[target.bIdx], op.phrases);
+            if (res.changed) { entry.bullets[target.bIdx] = res.next; opHit = true; }
+          } else {
             entry.bullets = entry.bullets.map((bullet) => {
               const res = boldPhrasesInText(bullet, op.phrases);
               if (res.changed) opHit = true;
@@ -714,6 +786,29 @@ export function applyResumePatches(
             if (entry.techStack) {
               const res = boldPhrasesInText(entry.techStack, op.phrases);
               if (res.changed) { entry.techStack = res.next; opHit = true; }
+            }
+          }
+        }
+      } else {
+        const entryFilter = op.entryTitle?.trim();
+        if (summary && (!op.sectionHeading || /summary/i.test(op.sectionHeading)) && !entryFilter) {
+          const res = boldPhrasesInText(summary, op.phrases);
+          if (res.changed) { summary = res.next; opHit = true; }
+        }
+        for (const sec of sections) {
+          if (!matchesHeading(sec.heading, op.sectionHeading)) continue;
+          if (sec.kind === 'entries') {
+            for (const entry of sec.entries) {
+              if (entryFilter && !matchesTitle(entry.title, entryFilter)) continue;
+              entry.bullets = entry.bullets.map((bullet) => {
+                const res = boldPhrasesInText(bullet, op.phrases);
+                if (res.changed) opHit = true;
+                return res.next;
+              });
+              if (entry.techStack) {
+                const res = boldPhrasesInText(entry.techStack, op.phrases);
+                if (res.changed) { entry.techStack = res.next; opHit = true; }
+              }
             }
           }
         }
@@ -792,12 +887,9 @@ export function applyResumePatches(
       if (op.position === 'bottom') sec.entries.push(cleaned);
       else sec.entries.unshift(cleaned);
       applied += 1;
-    } else if (op.type === 'update_entry' && typeof op.entryTitle === 'string' && op.entryTitle.trim()) {
-      const needle = op.entryTitle.trim();
-      for (const sec of sections) {
-        if (sec.kind !== 'entries' || !matchesHeading(sec.heading, op.sectionHeading)) continue;
-        const entry = sec.entries.find((e) => matchesTitle(e.title, needle));
-        if (!entry) continue;
+    } else if (op.type === 'update_entry' && ((typeof op.targetId === 'string' && op.targetId.trim()) || (typeof op.entryTitle === 'string' && op.entryTitle.trim()))) {
+      const target = parseEntryTarget(op.targetId);
+      const applyToEntry = (entry: ResumeEntry) => {
         if (typeof op.title === 'string' && op.title.trim()) entry.title = op.title.trim().slice(0, 140);
         if (typeof op.subtitle === 'string') entry.subtitle = op.subtitle.trim().slice(0, 180) || undefined;
         if (typeof op.date === 'string') entry.date = op.date.trim().slice(0, 60) || undefined;
@@ -810,17 +902,39 @@ export function applyResumePatches(
         }
         if (typeof op.techStack === 'string') entry.techStack = op.techStack.trim().slice(0, 320) || undefined;
         applied += 1;
-        break;
-      }
-    } else if (op.type === 'remove_entry' && typeof op.entryTitle === 'string' && op.entryTitle.trim()) {
-      const needle = op.entryTitle.trim();
-      for (const sec of sections) {
-        if (sec.kind !== 'entries' || !matchesHeading(sec.heading, op.sectionHeading)) continue;
-        const before = sec.entries.length;
-        sec.entries = sec.entries.filter((e) => !matchesTitle(e.title, needle));
-        if (sec.entries.length < before) {
-          applied += 1;
+      };
+      if (target) {
+        const sec = sections[target.sIdx];
+        const entry = sec && sec.kind === 'entries' ? sec.entries[target.eIdx] : undefined;
+        if (entry) applyToEntry(entry);
+      } else {
+        const needle = op.entryTitle.trim();
+        for (const sec of sections) {
+          if (sec.kind !== 'entries' || !matchesHeading(sec.heading, op.sectionHeading)) continue;
+          const entry = sec.entries.find((e) => matchesTitle(e.title, needle));
+          if (!entry) continue;
+          applyToEntry(entry);
           break;
+        }
+      }
+    } else if (op.type === 'remove_entry' && ((typeof op.targetId === 'string' && op.targetId.trim()) || (typeof op.entryTitle === 'string' && op.entryTitle.trim()))) {
+      const target = parseEntryTarget(op.targetId);
+      if (target) {
+        const sec = sections[target.sIdx];
+        if (sec && sec.kind === 'entries' && sec.entries[target.eIdx]) {
+          sec.entries.splice(target.eIdx, 1);
+          applied += 1;
+        }
+      } else {
+        const needle = op.entryTitle.trim();
+        for (const sec of sections) {
+          if (sec.kind !== 'entries' || !matchesHeading(sec.heading, op.sectionHeading)) continue;
+          const before = sec.entries.length;
+          sec.entries = sec.entries.filter((e) => !matchesTitle(e.title, needle));
+          if (sec.entries.length < before) {
+            applied += 1;
+            break;
+          }
         }
       }
     } else if (op.type === 'reorder_sections' && Array.isArray(op.order)) {

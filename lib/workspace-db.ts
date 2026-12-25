@@ -6,6 +6,145 @@ import { sampleFaq, sampleNotes } from './samples';
 import { chunksFrom } from './study';
 import type { ChatSection, Citation, Flashcard, QuizQuestion, SavedDocument, SavedTurn, StudyDeck, StudyDeckKind } from './study';
 
+export type HistorySearchMatch = {
+  id: string;
+  kind: 'resume' | 'note';
+  title: string;
+  excerpt: string;
+  createdAt: string;
+};
+
+/**
+ * Cross-workspace hybrid RAG (pgvector HNSW + tsvector GIN with RRF) for the AI Resume Assistant.
+ * Falls back cleanly to lexical tsvector search if Gemini embeddings are temporarily unavailable.
+ */
+export async function searchAllDocuments(userId: string, query: string, limit = 5): Promise<Citation[]> {
+  const cleaned = query.trim().slice(0, 500);
+  if (!cleaned) return [];
+  const model = embeddingModel();
+  let embedding: string | null = null;
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      const vectors = await embed([cleaned], 'query', model);
+      embedding = vectors[0] ?? null;
+    } catch {
+      embedding = null;
+    }
+  }
+
+  if (embedding) {
+    const result = await database().query<Citation>(
+      `WITH scoped_chunks AS MATERIALIZED (
+        SELECT d.name AS document, d.id AS document_id, c.position, c.page, c.excerpt, c.embedding, c.search_vector
+        FROM study_chunk c JOIN study_document d ON d.id = c.document_id
+        WHERE d.user_id = $1 AND c.embedding_model = $2
+      ), lexical_query AS (
+        SELECT string_agg(quote_literal(lexeme), ' | ')::tsquery AS query
+        FROM unnest(tsvector_to_array(to_tsvector('english', $4))) AS terms(lexeme)
+      ), dense_candidates AS (
+        SELECT document_id, position, embedding <=> $3::vector AS distance
+        FROM scoped_chunks
+        WHERE embedding <=> $3::vector < 1
+        ORDER BY distance, document_id, position
+        LIMIT 16
+      ), lexical_candidates AS (
+        SELECT document_id, position, ts_rank_cd(search_vector, query) AS score
+        FROM scoped_chunks
+        CROSS JOIN lexical_query
+        WHERE query IS NOT NULL AND search_vector @@ query
+        ORDER BY score DESC, document_id, position
+        LIMIT 16
+      ), dense_ranked AS (
+        SELECT document_id, position, row_number() OVER (ORDER BY distance, document_id, position) AS rank
+        FROM dense_candidates
+      ), lexical_ranked AS (
+        SELECT document_id, position, row_number() OVER (ORDER BY score DESC, document_id, position) AS rank
+        FROM lexical_candidates
+      ), fused AS (
+        SELECT document_id, position,
+          COALESCE(1.0 / (60 + dense_ranked.rank), 0) +
+          COALESCE(1.0 / (60 + lexical_ranked.rank), 0) AS score,
+          lexical_ranked.rank AS lexical_rank, dense_ranked.rank AS dense_rank
+        FROM dense_ranked FULL JOIN lexical_ranked USING (document_id, position)
+      ), best_per_page AS (
+        SELECT DISTINCT ON (c.document_id, c.page)
+          c.document, c.document_id, c.page, c.excerpt, f.score, f.lexical_rank, f.dense_rank
+        FROM fused f JOIN scoped_chunks c USING (document_id, position)
+        ORDER BY c.document_id, c.page, f.score DESC, f.lexical_rank, f.dense_rank, c.position
+      )
+      SELECT document, document_id AS "documentId", page, excerpt
+      FROM best_per_page
+      ORDER BY score DESC, lexical_rank, dense_rank, document_id, page
+      LIMIT $5`,
+      [userId, model, embedding, cleaned, limit],
+    );
+    if (result.rows.length) return result.rows;
+  }
+
+  // Pure PostgreSQL lexical fallback (works even if embeddings API is unavailable or chunks use an older model).
+  const lexical = await database().query<Citation>(
+    `WITH lexical_query AS (
+       SELECT string_agg(quote_literal(lexeme), ' | ')::tsquery AS query
+       FROM unnest(tsvector_to_array(to_tsvector('english', $2))) AS terms(lexeme)
+     ), ranked AS (
+       SELECT d.name AS document, d.id AS document_id, c.page, c.excerpt,
+         ts_rank_cd(c.search_vector, lexical_query.query) AS score
+       FROM study_chunk c
+       JOIN study_document d ON d.id = c.document_id
+       CROSS JOIN lexical_query
+       WHERE d.user_id = $1 AND lexical_query.query IS NOT NULL AND c.search_vector @@ lexical_query.query
+       ORDER BY score DESC, d.id, c.position
+       LIMIT $3
+     )
+     SELECT document, document_id AS "documentId", page, excerpt FROM ranked`,
+    [userId, cleaned, limit],
+  );
+  return lexical.rows;
+}
+
+/**
+ * Searches saved History CVs and notes so the AI Assistant can reuse prior projects, bullets, and notes.
+ */
+export async function searchSavedHistory(userId: string, query: string, limit = 4): Promise<HistorySearchMatch[]> {
+  const tokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9+#.]+/)
+    .filter((token) => token.length >= 3 && !['the', 'and', 'for', 'with', 'from', 'add', 'my', 'this', 'that', 'into', 'project', 'resume', 'history', 'saved', 'search', 'find', 'use', 'copy'].includes(token))
+    .slice(0, 6);
+
+  try {
+    if (!tokens.length) {
+      const recent = await database().query<HistorySearchMatch>(
+        `SELECT id, kind, title, left(content, 500) AS excerpt, created_at AS "createdAt"
+         FROM saved_item
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2`,
+        [userId, limit],
+      );
+      return recent.rows;
+    }
+
+    const patterns = tokens.map((t) => `%${t}%`);
+    const result = await database().query<HistorySearchMatch>(
+      `SELECT id, kind, title, left(content, 650) AS excerpt, created_at AS "createdAt"
+       FROM saved_item
+       WHERE user_id = $1
+         AND (
+           lower(title) LIKE ANY($2::text[])
+           OR lower(content) LIKE ANY($2::text[])
+         )
+       ORDER BY created_at DESC
+       LIMIT $3`,
+      [userId, patterns, limit],
+    );
+    return result.rows;
+  } catch {
+    // Gracefully skip if saved_item table hasn't been initialized yet.
+    return [];
+  }
+}
+
 export async function workspaceFor(userId: string, workspace: ChatSection) {
   const model = embeddingModel();
   const [documents, turns, decks] = await Promise.all([

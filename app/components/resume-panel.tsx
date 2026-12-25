@@ -251,6 +251,8 @@ export function ResumePanel({
   assistantMessages,
   assistantBusy,
   undoCount,
+  ragEnabled,
+  onToggleRag,
   onAssistantSend,
   onAssistantUndo,
   onAssistantClear,
@@ -282,6 +284,8 @@ export function ResumePanel({
   assistantMessages: AssistantChatMessage[];
   assistantBusy: boolean;
   undoCount: number;
+  ragEnabled: boolean;
+  onToggleRag: () => void;
   onAssistantSend: (text: string) => void;
   onAssistantUndo: () => void;
   onAssistantClear: () => void;
@@ -1019,6 +1023,8 @@ export function ResumePanel({
                           busy={assistantBusy}
                           undoCount={undoCount}
                           hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
+                          ragEnabled={ragEnabled}
+                          onToggleRag={onToggleRag}
                           onSend={onAssistantSend}
                           onUndo={onAssistantUndo}
                           onClear={onAssistantClear}
@@ -1083,6 +1089,8 @@ export function ResumePanel({
               busy={assistantBusy}
               undoCount={undoCount}
               hasCv={Boolean(resume.trim() || texSource.trim())}
+              ragEnabled={ragEnabled}
+              onToggleRag={onToggleRag}
               onSend={onAssistantSend}
               onUndo={onAssistantUndo}
               onClear={onAssistantClear}

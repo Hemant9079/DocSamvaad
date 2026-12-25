@@ -1,16 +1,19 @@
 import type { NextRequest } from 'next/server';
 import { database } from '@/lib/db';
 import { runResumeAssistant } from '@/lib/gemini';
-import type { AssistantHistoryMessage } from '@/lib/gemini';
+import type { AssistantHistoryMessage, AssistantRagSource } from '@/lib/gemini';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
 import { enforceRateLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle, validateStructuredResume } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
+import { searchAllDocuments, searchSavedHistory } from '@/lib/workspace-db';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
+
+const RAG_INTENT_RE = /\b(pdf|notes?|docs?|document|report|certificate|handbook|faq|history|saved|previous|older|search|find|lookup|look\s+up|from\s+my|based\s+on|pull\s+from|copy\s+from|what\s+does|according\s+to)\b/i;
 
 async function loadSavedResumePdf(userId: string): Promise<Buffer | undefined> {
   const result = await database().query<{ pdf: Buffer }>(
@@ -48,6 +51,7 @@ export function POST(request: NextRequest) {
         hasSavedResume?: unknown;
       } | null;
       useUploadedPdf?: unknown;
+      useRag?: unknown;
     } | null;
 
     try {
@@ -90,6 +94,35 @@ export function POST(request: NextRequest) {
         : []
     );
 
+    const shouldRunRag = payload?.useRag === true || (payload?.useRag !== false && RAG_INTENT_RE.test(instruction));
+    let ragSources: AssistantRagSource[] = [];
+    if (shouldRunRag) {
+      const [docRes, histRes] = await Promise.allSettled([
+        searchAllDocuments(userId, instruction, 5),
+        searchSavedHistory(userId, instruction, 4),
+      ]);
+      if (docRes.status === 'fulfilled') {
+        for (const c of docRes.value) {
+          ragSources.push({
+            kind: 'pdf',
+            label: `${c.document} · p.${c.page}`,
+            excerpt: c.excerpt.slice(0, 600),
+            documentId: c.documentId,
+            page: c.page,
+          });
+        }
+      }
+      if (histRes.status === 'fulfilled') {
+        for (const h of histRes.value) {
+          ragSources.push({
+            kind: 'history',
+            label: `${h.title} (${h.kind === 'resume' ? 'Saved CV' : 'Saved Note'})`,
+            excerpt: h.excerpt.slice(0, 600),
+          });
+        }
+      }
+    }
+
     try {
       const result = await runResumeAssistant({
         instruction,
@@ -109,10 +142,12 @@ export function POST(request: NextRequest) {
         },
         pdfBytes,
         pdfLinks: metrics?.links ?? [],
+        ragSources,
       });
 
       return Response.json({
         ...result,
+        sources: ragSources,
         ...(metrics?.style && result.updatedResume && !resumeData ? { detectedStyle: metrics.style } : {}),
       });
     } catch (error) {

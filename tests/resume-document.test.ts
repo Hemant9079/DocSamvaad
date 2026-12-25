@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   applyResumePatches,
+  buildResumeIndex,
   DEFAULT_RESUME_STYLE,
   ensureSelectedKeywordsIncluded,
   escapeLatex,
@@ -286,5 +287,22 @@ Bachelor of Technology - CSE; CGPA: 7.12
     assert.ok(projects && projects.kind === 'entries');
     assert.equal(projects.entries[0].title, 'Online-Grocery-Store');
     assert.equal(projects.entries[0].techStack, 'React, Node.js, Docker');
+  });
+
+  it('indexes CV entries/bullets and edits exact targetId precisely', () => {
+    const index = buildResumeIndex(SAMPLE_RESUME);
+    assert.ok(index.some((item) => item.id === 'S1.E0' && item.label.includes('Online-Grocery-Store')));
+    assert.ok(index.some((item) => item.id === 'S1.E0.B0'));
+    assert.ok(index.some((item) => item.id === 'S1.E0.T'));
+
+    const patched = applyResumePatches(SAMPLE_RESUME, [
+      { type: 'update_bullet', targetId: 'S1.E0.B0', text: 'Built **e-commerce** app with **Razorpay**.' },
+      { type: 'bold_phrases', targetId: 'S1.E0.T', phrases: ['Docker'] },
+    ]);
+    assert.equal(patched.applied, 2);
+    const projects = patched.resumeData.sections[1];
+    assert.ok(projects.kind === 'entries');
+    assert.equal(projects.entries[0].bullets[0], 'Built **e-commerce** app with **Razorpay**.');
+    assert.ok(projects.entries[0].techStack?.includes('**Docker**'));
   });
 });
