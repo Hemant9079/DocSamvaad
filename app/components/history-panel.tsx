@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowRight, BookOpen, Check, Copy, Download, ExternalLink, FileCode2,
-  FileText, GraduationCap, History as HistoryIcon, Layers, ListChecks,
+  FileText, GraduationCap, FolderOpen, Layers, ListChecks,
   Pencil, Plus, Search, StickyNote, Trash2, X,
 } from 'lucide-react';
 import { DEFAULT_RESUME_STYLE, normalizeResumeStyle, validateStructuredResume } from '@/lib/resume-document';
@@ -66,12 +66,8 @@ function openInOverleaf(latex: string, filename = 'resume.tex') {
   form.remove();
 }
 
-function formatDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return iso;
-  }
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
 export function HistoryPanel({
@@ -220,12 +216,24 @@ export function HistoryPanel({
     return item.title.toLowerCase().includes(normalizedQuery) || item.content.toLowerCase().includes(normalizedQuery);
   });
 
-  const filteredTurns = turns.filter((turn) => (
-    !normalizedQuery || turn.question.toLowerCase().includes(normalizedQuery)
-  ));
-  const filteredDecks = decks.filter((deck) => (
-    !normalizedQuery || deck.title.toLowerCase().includes(normalizedQuery)
-  ));
+  const showActivity = filter === 'all' || filter === 'activity';
+  const entries = [
+    ...filteredItems.map(item => ({ type: 'item' as const, item, createdAt: item.createdAt })),
+    ...turns.filter(turn => showActivity && turn.question.toLowerCase().includes(normalizedQuery))
+      .map(turn => ({ type: 'turn' as const, turn, createdAt: turn.createdAt })),
+    ...decks.filter(deck => showActivity && deck.title.toLowerCase().includes(normalizedQuery))
+      .map(deck => ({ type: 'deck' as const, deck, createdAt: deck.createdAt })),
+  ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+  const days = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const date = new Date(entry.createdAt).toLocaleDateString(undefined, {
+      weekday: 'short', day: 'numeric', month: 'long', year: 'numeric',
+    });
+    const group = days.get(date);
+    if (group) group.push(entry);
+    else days.set(date, [entry]);
+  }
 
   const resumeCount = items.filter((item) => item.kind === 'resume').length;
   const noteCount = items.filter((item) => item.kind === 'note').length;
@@ -234,7 +242,7 @@ export function HistoryPanel({
     <section className="card resume-card history-card" aria-labelledby="history-title">
       <div className="card-header history-header">
         <div className="section-title">
-          <HistoryIcon size={17} />
+          <FolderOpen size={17} />
           <h2 id="history-title">History</h2>
         </div>
         <button type="button" className="primary" onClick={() => setAddingNote((prev) => !prev)}>
@@ -289,7 +297,7 @@ export function HistoryPanel({
             <input
               type="search"
               aria-label="Search saved history"
-              placeholder="Search saved CVs, notes, questions…"
+              placeholder="Search history…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -300,18 +308,44 @@ export function HistoryPanel({
 
         {loading ? (
           <p role="status" className="privacy-hint">Loading your saved history…</p>
-        ) : (<>
-          {filter !== 'activity' && !filteredItems.length &&
-            !(filter === 'all' && (filteredTurns.length || filteredDecks.length)) && (
-            <div className="welcome study-empty">
-              <div className="welcome-icon"><HistoryIcon size={24} /></div>
+        ) : !entries.length ? (
+          <div className="welcome study-empty">
+            <div className="welcome-icon">{normalizedQuery ? <Search size={24} /> : <FolderOpen size={24} />}</div>
               <h3>{normalizedQuery ? 'No matching results' : 'Nothing saved here yet'}</h3>
-              {normalizedQuery ? <p>Try another search term or clear your search.</p> : <p>Click <strong>Save to History</strong> on any tailored CV or bookmark any chat answer — or create a personal note above. Everything syncs with your account so you can access it from any device.</p>}
-            </div>
-          )}
-          {filteredItems.length > 0 && (
+            <p>{normalizedQuery ? 'Try another search term or clear your search.' : 'Save a CV, bookmark a chat answer or create a note to see it here.'}</p>
+          </div>
+        ) : Array.from(days, ([date, group]) => (
+          <section key={date} className="history-day">
+            <h3>{date}</h3>
             <div className="history-list">
-              {filteredItems.map((item) => {
+              {group.map(entry => {
+                if (entry.type === 'turn') {
+                  const { turn } = entry;
+                  return (
+                    <button key={'turn-' + turn.id} type="button" className="activity-row" onClick={() => onOpenWorkspace(turn.workspace, false)}>
+                      {turn.workspace === 'faq' ? <GraduationCap size={18} /> : <BookOpen size={18} />}
+                      <span>
+                        <strong>{turn.question}</strong>
+                        <small>{turn.workspace === 'faq' ? 'Archived FAQ' : 'Notes chat'} · {turn.mode === 'generated' ? 'AI summary' : 'Excerpts'} · {formatTime(turn.createdAt)}</small>
+                      </span>
+                      <ArrowRight size={16} />
+                    </button>
+                  );
+                }
+                if (entry.type === 'deck') {
+                  const { deck } = entry;
+                  return (
+                    <button key={'deck-' + deck.id} type="button" className="activity-row" onClick={() => onOpenWorkspace(deck.workspace, true)}>
+                      {deck.kind === 'quiz' ? <ListChecks size={18} /> : <Layers size={18} />}
+                      <span>
+                        <strong>{deck.title}</strong>
+                        <small>{deck.kind === 'quiz' ? 'Quiz' : 'Flashcards'} · {deck.count} {deck.kind === 'quiz' ? 'question' : 'card'}{deck.count === 1 ? '' : 's'} · {formatTime(deck.createdAt)}</small>
+                      </span>
+                      <ArrowRight size={16} />
+                    </button>
+                  );
+                }
+                const { item } = entry;
                 const isExpanded = expandedId === item.id;
                 const isEditing = editingId === item.id;
                 const parsedResume = item.kind === 'resume' ? validateStructuredResume(item.metadata?.resumeData) : null;
@@ -326,10 +360,10 @@ export function HistoryPanel({
                       <div className="history-item-title">
                         {item.kind === 'resume' ? <FileCode2 size={16} /> : <StickyNote size={16} />}
                         <div>
-                          <h3>{item.title}</h3>
+                          <h4>{item.title}</h4>
                           <small>
                             {item.kind === 'resume' ? 'Tailored CV' : (item.metadata?.sourceWorkspace ? `Saved note · ${item.metadata.sourceWorkspace}` : 'Saved note')}
-                            {' · '}{formatDate(item.createdAt)}
+                            {' · '}{formatTime(item.createdAt)}
                           </small>
                         </div>
                       </div>
@@ -442,51 +476,8 @@ export function HistoryPanel({
                 );
               })}
             </div>
-          )}
-          {(filter === 'activity' || (filter === 'all' && (filteredTurns.length > 0 || filteredDecks.length > 0))) && (
-          <div className="history-activity-grid">
-            <div className="history-item-card">
-              <h3><BookOpen size={15} /> Recent chat questions ({filteredTurns.length})</h3>
-              {filteredTurns.length === 0 ? (
-                <p className="privacy-hint">No saved chat turns yet.</p>
-              ) : (
-                <div className="activity-list">
-                  {filteredTurns.map((turn) => (
-                    <button key={turn.id} type="button" className="activity-row" onClick={() => onOpenWorkspace(turn.workspace, false)}>
-                      {turn.workspace === 'faq' ? <GraduationCap size={14} /> : <BookOpen size={14} />}
-                      <span>
-                        <strong>{turn.question}</strong>
-                        <small>{turn.workspace === 'faq' ? 'Archived FAQ' : 'Notes chat'} · {turn.mode === 'generated' ? 'AI summary' : 'Excerpts'} · {formatDate(turn.createdAt)}</small>
-                      </span>
-                      <ArrowRight size={14} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="history-item-card">
-              <h3><Layers size={15} /> Saved flashcard &amp; quiz sets ({filteredDecks.length})</h3>
-              {filteredDecks.length === 0 ? (
-                <p className="privacy-hint">No study decks generated yet.</p>
-              ) : (
-                <div className="activity-list">
-                  {filteredDecks.map((deck) => (
-                    <button key={deck.id} type="button" className="activity-row" onClick={() => onOpenWorkspace(deck.workspace, true)}>
-                      {deck.kind === 'quiz' ? <ListChecks size={14} /> : <Layers size={14} />}
-                      <span>
-                        <strong>{deck.title}</strong>
-                        <small>{deck.workspace === 'faq' ? 'Archived FAQ' : 'Notes chat'} · {deck.count} {deck.kind === 'quiz' ? 'questions' : 'cards'} · {formatDate(deck.createdAt)}</small>
-                      </span>
-                      <ArrowRight size={14} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-          )}
-        </>)}
+          </section>
+        ))}
       </div>
     </section>
   );

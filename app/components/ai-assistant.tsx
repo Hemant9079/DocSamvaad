@@ -53,6 +53,7 @@ const QUICK_PROMPTS = [
 ];
 
 type PanelProps = {
+  icon?: typeof Sparkles;
   messages: AssistantChatMessage[];
   busy: boolean;
   undoCount: number;
@@ -65,6 +66,7 @@ type PanelProps = {
 };
 
 export function AiAssistantPanel({
+  icon: AssistantIcon = Sparkles,
   messages,
   busy,
   undoCount,
@@ -103,7 +105,7 @@ export function AiAssistantPanel({
       <div className="assistant-header">
         <div className="assistant-title">
           <span className="assistant-avatar" aria-hidden="true">
-            <Sparkles size={13} />
+            <AssistantIcon size={13} />
           </span>
           <div className="assistant-title-meta">
             <strong>AI Agent</strong>
@@ -154,7 +156,7 @@ export function AiAssistantPanel({
         {messages.length === 0 ? (
           <div className="assistant-empty">
             <div className="assistant-empty-badge" aria-hidden="true">
-              <Sparkles size={20} />
+              <AssistantIcon size={20} />
             </div>
             <h4>Edit your CV by chatting</h4>
             <p>
@@ -168,7 +170,7 @@ export function AiAssistantPanel({
                   disabled={busy}
                   onClick={() => onSend(prompt)}
                 >
-                  <Sparkles size={12} aria-hidden="true" />
+                  <AssistantIcon size={12} aria-hidden="true" />
                   <span>{prompt}</span>
                 </button>
               ))}
@@ -188,7 +190,7 @@ export function AiAssistantPanel({
             >
               {msg.role === 'assistant' && (
                 <div className="assistant-msg-label">
-                  <Sparkles size={11} aria-hidden="true" />
+                  <AssistantIcon size={11} aria-hidden="true" />
                   <span>Agent</span>
                 </div>
               )}
@@ -225,7 +227,7 @@ export function AiAssistantPanel({
         {busy && (
           <div className="assistant-msg bot typing" role="status" aria-label="Agent is working">
             <div className="assistant-msg-label">
-              <Sparkles size={11} aria-hidden="true" />
+              <AssistantIcon size={11} aria-hidden="true" />
               <span>Agent</span>
             </div>
             <div className="typing-dots" aria-hidden="true">

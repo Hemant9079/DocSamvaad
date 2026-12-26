@@ -4,9 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
-  ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
-  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
-  Quote, RefreshCw, Sparkles, Sun, Trash2, X,
+  ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, CircleHelp,
+  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Pencil, Plus,
+  Quote, RefreshCw, Trash2, X,
 } from 'lucide-react';
 import { buildLineDiff, latexToPlainText } from '@/lib/latex';
 import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
@@ -21,6 +21,7 @@ import { MarkdownAnswer } from './components/markdown';
 import { PdfPreview } from './components/pdf-preview';
 import type { PreviewTarget } from './components/pdf-preview';
 import { ResumePanel } from './components/resume-panel';
+import { ThemeToggle } from './components/theme-toggle';
 import { StudyPanel } from './components/study-panel';
 
 const authClient = createAuthClient();
@@ -70,7 +71,6 @@ const initialChats: ChatState = {
   notes: { documents: [], turns: [], decks: [], selectedDocIds: [], question: '' },
 };
 
-const THEME_KEY = 'docsamvaad:theme';
 const DRAFT_JD_KEY = 'docsamvaad:jd-draft';
 const TEX_SOURCE_KEY = 'docsamvaad:resume-tex';
 const TEX_NAME_KEY = 'docsamvaad:resume-tex-name';
@@ -199,7 +199,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [savedTurnId, setSavedTurnId] = useState<string | null>(null);
   const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
   const [renameDocValue, setRenameDocValue] = useState('');
-  const [darkMode, setDarkMode] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const [collapseSources, setCollapseSources] = useState(false);
   const [showSources, setShowSources] = useState(false);
@@ -226,7 +225,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [ragEnabled, setRagEnabled] = useState(false);
   const cvDraftsHydrated = useRef(false);
 
-  const current = sections[section];
+  const initials = (name.trim() || email).split(/\s+/).slice(0, 2)
+    .map(part => Array.from(part)[0]).join('').toUpperCase();
   const activeChat = section === 'resume' || section === 'editor' || section === 'history' ? null : chats[section];
   useLayoutEffect(() => {
     const input = composerRef.current;
@@ -236,17 +236,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   }, [activeChat?.question, subTab, showSources]);
   const chatMode = section === 'resume' || section === 'editor' || section === 'history' ? null : sections[section];
   const turnCount = activeChat?.turns.length ?? 0;
-
-  useEffect(() => {
-    try {
-      const savedTheme = localStorage.getItem(THEME_KEY);
-      const prefersDark = savedTheme ? savedTheme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-      setDarkMode(prefersDark);
-      document.documentElement.dataset.theme = prefersDark ? 'dark' : 'light';
-    } catch {
-      // Ignore storage access errors.
-    }
-  }, []);
 
   useEffect(() => {
     if (cvDraftsHydrated.current) return;
@@ -323,17 +312,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     if (!el || !turnCount) return;
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [turnCount]);
-
-  function toggleTheme() {
-    const next = !darkMode;
-    setDarkMode(next);
-    document.documentElement.dataset.theme = next ? 'dark' : 'light';
-    try {
-      localStorage.setItem(THEME_KEY, next ? 'dark' : 'light');
-    } catch {
-      // Ignore storage access errors.
-    }
-  }
 
   function updateChat(key: ActiveChatSection, update: (previous: ChatState[ActiveChatSection]) => ChatState[ActiveChatSection]) {
     setChats((previous) => ({ ...previous, [key]: update(previous[key]) }));
@@ -879,10 +857,10 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <header className="workspace-header">
         <div className="brand">
           <div className="brand-icon"><BookOpen size={22} /></div>
-          <div>DocSamvaad<span>Student workspace</span></div>
+          <div>DocSamvaad</div>
         </div>
         <nav aria-label="Workspaces">
           {(Object.keys(sections) as Section[]).map((key) => {
@@ -894,37 +872,26 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 aria-current={section === key ? 'page' : undefined}
                 onClick={() => { setShowSources(false); setSection(key); setSubTab('chat'); }}
               >
-                <Icon size={19} /><span className="wide-label">{sections[key].label}</span><span className="short-label">{key === "resume" ? "Matcher" : key === "notes" ? "Notes" : sections[key].label}</span><ChevronRight className="nav-arrow" size={15} />
+                <Icon size={19} /><span className="wide-label">{sections[key].label}</span><span className="short-label">{key === "resume" ? "Matcher" : key === "notes" ? "Notes" : sections[key].label}</span>
               </button>
             );
           })}
         </nav>
-        <div className="sidebar-footer"><LibraryBig size={17} /> Your study desk</div>
-      </aside>
+        <div className="account">
+          <ThemeToggle />
+          <button type="button" className="avatar" aria-label="Account menu" popoverTarget="profile-menu" title={name}>
+            {initials}
+          </button>
+          <div id="profile-menu" popover="auto">
+            <strong>{name}</strong>
+            <small>{email}</small>
+            <button onClick={() => void signOut()}><LogOut size={16} /> Sign out</button>
+            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
+          </div>
+        </div>
+      </header>
 
       <main>
-        <header className="topbar">
-          <span>Workspace</span><ChevronRight size={15} /><strong>{current.label}</strong>
-          <div className="account">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={darkMode ? 'Light mode' : 'Dark mode'}
-              onClick={toggleTheme}
-            >
-              {darkMode ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <details className="account-menu">
-              <summary title={name}>{name} · Account</summary>
-              <div>
-            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
-              </div>
-            </details>
-            <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button>
-          </div>
-        </header>
-
         <dialog ref={reviewDialog} className="card delete-dialog review-dialog" aria-labelledby="review-title">
           <h2 id="review-title">Review proposed changes</h2>
           {proposal && (
@@ -1011,8 +978,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               onAssistantClear={() => setAssistantMessages([])}
             />
           ) : section !== 'resume' && activeChat && chatMode ? (
-            <section className="card cv-studio-card notes-studio-card" aria-labelledby="conversation-title">
-              <div className="cv-studio-topbar studio-dark-bar">
+            <section className={`card cv-studio-card notes-studio-card ${subTab === 'study' ? 'study-notebook' : ''}`} aria-labelledby="conversation-title">
+              <div className="cv-studio-topbar notes-toolbar">
                 <div className="cv-studio-inputs">
                   <div className="overleaf-file-tab">
                     <BookOpen size={14} />
@@ -1064,11 +1031,14 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       </button>
                     </>
                   )}
+                  <button type="button" className="sample sources-toggle mobile-sources" aria-expanded={showSources} onClick={() => setShowSources(!showSources)}>
+                    {showSources ? "Back to workspace" : "Sources (" + activeChat.documents.length + ")"}
+                  </button>
+                  <button type="button" className="sample sources-toggle desktop-sources" aria-expanded={!collapseSources} onClick={() => setCollapseSources(!collapseSources)}>
+                    {collapseSources ? "Show sources" : "Hide sources"}
+                  </button>
                 </div>
               </div>
-
-              <button type="button" className="sample sources-toggle mobile-sources" aria-expanded={showSources} onClick={() => setShowSources(!showSources)}>{showSources ? "Back to workspace" : "Sources (" + activeChat.documents.length + ")"}</button>
-              <button type="button" className="sample sources-toggle desktop-sources" aria-expanded={!collapseSources} onClick={() => setCollapseSources(!collapseSources)}>{collapseSources ? "Show sources" : "Hide sources"}</button>
               <div className={["notes-studio-split", showSources && "sources-open", collapseSources && "sources-collapsed"].filter(Boolean).join(" ")}>
                 <div className="notes-main-pane">
                   {subTab === 'study' ? (
@@ -1091,12 +1061,17 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       <div className="thread notes-thread" ref={threadRef} aria-live="polite">
                       {!turnCount && (
                         <div className="welcome">
-                          <div className="welcome-icon"><Sparkles size={24} /></div>
+                          <div className="notes-paper-stack" aria-hidden="true">
+                            <div className="notes-paper">
+                              <span>PDF</span>
+                              <i /><i /><i /><i />
+                            </div>
+                          </div>
                           <h3>{activeChat.documents.length ? "What would you like to know?" : "Start with a PDF"}</h3>
                           <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : 'Add a PDF up to 4 MB to ask your first question.'}</p>
                           {!activeChat.documents.length ? (
                             <div className="start-actions">
-                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}>Upload PDF</button>
+                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}><FileText size={15} /> Upload PDF</button>
                               <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>Try a sample document</button>
                             </div>
                           ) : <div className="prompts">
@@ -1118,7 +1093,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                             <div className="answer">
                               <div className="answer-heading-row">
                                 <div className="answer-heading">
-                                  <Sparkles size={16} /> DocSamvaad
+                                  <BookOpen size={16} /> DocSamvaad
                                   {answer && (
                                     <span className={answer.mode === 'generated' ? 'mode-pill generated' : 'mode-pill excerpts'}>
                                       {answer.mode === 'generated' ? 'AI summary' : 'Source excerpts'}
@@ -1217,7 +1192,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                             ref={composerRef}
                             rows={1}
                             aria-label="Question"
-                            placeholder="Ask a question about your PDFs… (Ctrl+K to focus)"
+                            placeholder="Ask about your PDFs…"
                             maxLength={700}
                             value={activeChat.question}
                             onKeyDown={(event) => onComposerKeyDown(event, section)}

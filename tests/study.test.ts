@@ -76,6 +76,12 @@ describe('compareResume', () => {
     assert.equal(result.percent, null);
   });
 
+  it('weights skills written on the same line as a section heading', () => {
+    const result = compareResume('Python', 'Required: Python\nPreferred: Kubernetes');
+    assert.deepEqual(result.preferredMissing, ['kubernetes']);
+    assert.equal(result.percent, 67);
+  });
+
   it('filters out generic job-description boilerplate words', () => {
     const result = compareResume('React, Node.js', 'Job Title: Full Stack Developer. Basic qualifications: proficiency in React, TypeScript, managers.');
     assert.ok(result.missing.includes('typescript'));

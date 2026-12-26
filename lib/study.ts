@@ -328,10 +328,12 @@ function splitSections(description: string): { requiredText: string; preferredTe
     const lower = line.toLowerCase().trim();
     if (/^(nice[- ]to[- ]have|preferred|bonus|plus|optional|good to have|desired)\b/.test(lower)) {
       mode = 'preferred';
+      preferred.push(line);
       continue;
     }
     if (/^(required|requirements|must[- ]have|minimum qualifications|basic qualifications|core skills|what you bring|responsibilities)\b/.test(lower)) {
       mode = 'required';
+      required.push(line);
       continue;
     }
     if (mode === 'preferred' || /\b(nice to have|preferred|bonus|plus|optional)\b/.test(lower)) {
