@@ -235,7 +235,7 @@ export function HistoryPanel({
       <div className="card-header history-header">
         <div className="section-title">
           <HistoryIcon size={17} />
-          <h2 id="history-title">Saved history (synced to your account)</h2>
+          <h2 id="history-title">History</h2>
         </div>
         <button type="button" className="primary" onClick={() => setAddingNote((prev) => !prev)}>
           {addingNote ? <X size={15} /> : <Plus size={15} />}
@@ -272,16 +272,16 @@ export function HistoryPanel({
         <div className="history-toolbar">
           <div className="subtabs" role="tablist" aria-label="Filter saved history">
             <button type="button" role="tab" aria-selected={filter === 'all'} className={filter === 'all' ? 'subtab active' : 'subtab'} onClick={() => setFilter('all')}>
-              All ({items.length})
+              All ({loading ? "…" : items.length + turns.length + decks.length})
             </button>
             <button type="button" role="tab" aria-selected={filter === 'resume'} className={filter === 'resume' ? 'subtab active' : 'subtab'} onClick={() => setFilter('resume')}>
-              Saved CVs ({resumeCount})
+              Saved CVs ({loading ? "…" : resumeCount})
             </button>
             <button type="button" role="tab" aria-selected={filter === 'note'} className={filter === 'note' ? 'subtab active' : 'subtab'} onClick={() => setFilter('note')}>
-              Notes ({noteCount})
+              Notes ({loading ? "…" : noteCount})
             </button>
             <button type="button" role="tab" aria-selected={filter === 'activity'} className={filter === 'activity' ? 'subtab active' : 'subtab'} onClick={() => setFilter('activity')}>
-              Chat &amp; Study ({turns.length + decks.length})
+              Chat &amp; Study ({loading ? "…" : turns.length + decks.length})
             </button>
           </div>
           <div className="history-search">
@@ -300,14 +300,16 @@ export function HistoryPanel({
 
         {loading ? (
           <p role="status" className="privacy-hint">Loading your saved history…</p>
-        ) : filter !== 'activity' ? (
-          filteredItems.length === 0 ? (
+        ) : (<>
+          {filter !== 'activity' && !filteredItems.length &&
+            !(filter === 'all' && (filteredTurns.length || filteredDecks.length)) && (
             <div className="welcome study-empty">
               <div className="welcome-icon"><HistoryIcon size={24} /></div>
-              <h3>Nothing saved here yet</h3>
-              <p>Click <strong>Save to History</strong> on any tailored CV or bookmark any chat answer — or create a personal note above. Everything syncs with your account so you can access it from any device.</p>
+              <h3>{normalizedQuery ? 'No matching results' : 'Nothing saved here yet'}</h3>
+              {normalizedQuery ? <p>Try another search term or clear your search.</p> : <p>Click <strong>Save to History</strong> on any tailored CV or bookmark any chat answer — or create a personal note above. Everything syncs with your account so you can access it from any device.</p>}
             </div>
-          ) : (
+          )}
+          {filteredItems.length > 0 && (
             <div className="history-list">
               {filteredItems.map((item) => {
                 const isExpanded = expandedId === item.id;
@@ -440,8 +442,8 @@ export function HistoryPanel({
                 );
               })}
             </div>
-          )
-        ) : (
+          )}
+          {(filter === 'activity' || (filter === 'all' && (filteredTurns.length > 0 || filteredDecks.length > 0))) && (
           <div className="history-activity-grid">
             <div className="history-item-card">
               <h3><BookOpen size={15} /> Recent chat questions ({filteredTurns.length})</h3>
@@ -483,7 +485,8 @@ export function HistoryPanel({
               )}
             </div>
           </div>
-        )}
+          )}
+        </>)}
       </div>
     </section>
   );

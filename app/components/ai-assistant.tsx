@@ -118,11 +118,11 @@ export function AiAssistantPanel({
             type="button"
             className={ragEnabled ? 'rag-toggle active' : 'rag-toggle'}
             aria-pressed={ragEnabled}
-            title="Always search your uploaded PDFs & Saved History (RAG) before editing"
+            title="Always search your uploaded PDFs & Saved History before editing"
             disabled={busy}
             onClick={onToggleRag}
           >
-            <Database size={11} /> {ragEnabled ? 'RAG On' : 'RAG Auto'}
+            <Database size={11} /> {ragEnabled ? 'Always use PDFs & history' : 'Use PDFs & history as needed'}
           </button>
           {undoCount > 0 && (
             <button

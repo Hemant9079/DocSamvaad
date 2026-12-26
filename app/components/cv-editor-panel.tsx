@@ -104,6 +104,7 @@ export function CvEditorPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
 
+  const [previewOnly, setPreviewOnly] = useState(false);
   const [leftTab, setLeftTab] = useState<'code' | 'agent'>('code');
   const [draft, setDraft] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -438,6 +439,9 @@ export function CvEditorPanel({
               onSavedHistoryChange(false);
             }}
           />
+          <details className="export-menu">
+            <summary>Export</summary>
+            <div>
           <button
             type="button"
             className="sample inline-btn"
@@ -470,6 +474,8 @@ export function CvEditorPanel({
           >
             Overleaf <ExternalLink size={13} />
           </button>
+            </div>
+          </details>
           <button
             type="button"
             className="sample inline-btn"
@@ -489,7 +495,10 @@ export function CvEditorPanel({
         </div>
       )}
 
-      <div className="overleaf-split">
+      <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
+        {previewOnly ? 'Back to editor' : 'Preview'}
+      </button>
+      <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
         {/* LEFT PANE: main.tex code editor OR AI Agent */}
         <div className="overleaf-left">
           <div className="overleaf-left-header">
@@ -613,7 +622,11 @@ export function CvEditorPanel({
             <div className="overleaf-empty-preview">
               <FileCode2 size={32} strokeWidth={1.3} />
               <h3>No CV preview yet</h3>
-              <p>Upload your old CV PDF (we match its exact colors, margins, font &amp; links), paste LaTeX on the left and press <strong>Recompile</strong>, or ask the <strong>Agent</strong>.</p>
+              <p>{draft.trim() ? 'Recompile to preview your latest changes.' : 'Import a CV or paste LaTeX in the editor.'}</p>
+              <div className="ov-empty-actions">
+                <button className="ov-bar-btn" disabled={analyzing} onClick={() => pdfInput.current?.click()}>Upload PDF</button>
+                <button className="ov-bar-btn" disabled={analyzing} onClick={() => texInput.current?.click()}>Import .tex</button>
+              </div>
             </div>
           )}
         />
