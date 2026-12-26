@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
@@ -228,6 +228,12 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
   const current = sections[section];
   const activeChat = section === 'resume' || section === 'editor' || section === 'history' ? null : chats[section];
+  useLayoutEffect(() => {
+    const input = composerRef.current;
+    if (!input || CSS.supports('field-sizing', 'content')) return;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, [activeChat?.question, subTab, showSources]);
   const chatMode = section === 'resume' || section === 'editor' || section === 'history' ? null : sections[section];
   const turnCount = activeChat?.turns.length ?? 0;
 
@@ -1087,10 +1093,10 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                         <div className="welcome">
                           <div className="welcome-icon"><Sparkles size={24} /></div>
                           <h3>{activeChat.documents.length ? "What would you like to know?" : "Start with a PDF"}</h3>
-                          <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : chatMode.empty}</p>
+                          <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : 'Add a PDF up to 4 MB to ask your first question.'}</p>
                           {!activeChat.documents.length ? (
                             <div className="start-actions">
-                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}>Upload PDF · up to 4 MB</button>
+                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}>Upload PDF</button>
                               <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>Try a sample document</button>
                             </div>
                           ) : <div className="prompts">
