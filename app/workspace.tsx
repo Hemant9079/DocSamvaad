@@ -962,6 +962,7 @@ export function Workspace({
             return (
               <button
                 key={key}
+                data-section={key}
                 className={section === key ? 'nav-item selected' : 'nav-item'}
                 aria-current={section === key ? 'page' : undefined}
                 onClick={() => navigateTo(key, 'chat')}
