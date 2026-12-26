@@ -11,6 +11,7 @@ const client = createAuthClient();
 export function Login({ configured }: { configured: boolean }) {
   const [registering, setRegistering] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -25,7 +26,7 @@ export function Login({ configured }: { configured: boolean }) {
     try {
       const result = registering
         ? await client.signUp.email({ name: String(form.get('name')).trim(), email, password })
-        : await client.signIn.email({ email, password });
+        : await client.signIn.email({ email, password, rememberMe });
       if (result.error) setError(result.error.message ?? 'Could not sign in.');
       else window.location.reload();
     } catch {
@@ -67,7 +68,18 @@ export function Login({ configured }: { configured: boolean }) {
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
-              {registering && <small id="password-hint">Use 8–128 characters.</small>}
+              {registering ? (
+                <small id="password-hint">Use 8–128 characters.</small>
+              ) : (
+                <label className="remember-row">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                  />
+                  <span>Keep me signed in (up to 4 hours)</span>
+                </label>
+              )}
               {error && <p role="alert" className="error">{error}</p>}
               <button type="submit" className="primary" disabled={busy}>
                 {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'} <ArrowRight size={17} />

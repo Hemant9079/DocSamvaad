@@ -1,11 +1,10 @@
-import { headers } from 'next/headers';
-import { authConfigured, getUser } from '@/lib/auth';
-import { Login } from './login';
-import { Workspace } from './workspace';
+import { renderWorkspacePage } from './components/workspace-page';
 
-export default async function Page() {
-  const requestHeaders = await headers();
-  const configured = authConfigured();
-  const user = configured ? await getUser(requestHeaders) : undefined;
-  return user ? <Workspace name={user.name} email={user.email} /> : <Login configured={configured} />;
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
+  const { tab } = await searchParams;
+  return renderWorkspacePage('notes', tab === 'study' ? 'study' : 'chat');
 }

@@ -16,12 +16,14 @@ import { buildLineDiff, latexToPlainText } from '@/lib/latex';
 import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf } from '@/lib/resume-export';
+import { parseWorkspaceLocation, sectionPath } from '@/lib/routes';
 import { compareResume, MAX_PDF_BYTES, safeFileSlug } from '@/lib/study';
 import type { Answer, Citation, OcrReport, SavedDocument, SavedTurn, StudyDeck } from '@/lib/study';
 import type { AssistantChatMessage, AssistantSourceItem, CvUndoSnapshot, TailoredLatexResponse } from './components/ai-assistant';
 import { CvEditorPanel } from './components/cv-editor-panel';
 import { HistoryPanel } from './components/history-panel';
 import { MarkdownAnswer } from './components/markdown';
+import { OrbitalLoader } from './components/orbital-loader';
 import { PdfPreview } from './components/pdf-preview';
 import type { PreviewTarget } from './components/pdf-preview';
 import { ResumePanel } from './components/resume-panel';
@@ -182,9 +184,48 @@ function exportConversationMarkdown(sectionLabel: string, turns: Turn[]) {
   URL.revokeObjectURL(url);
 }
 
-export function Workspace({ name, email }: { name: string; email: string }) {
-  const [section, setSection] = useState<Section>('notes');
-  const [subTab, setSubTab] = useState<SubTab>('chat');
+export function Workspace({
+  name,
+  email,
+  initialSection = 'notes',
+  initialSubTab = 'chat',
+}: {
+  name: string;
+  email: string;
+  initialSection?: Section;
+  initialSubTab?: SubTab;
+}) {
+  const [section, setSection] = useState<Section>(initialSection);
+  const [subTab, setSubTab] = useState<SubTab>(initialSubTab);
+
+  const navigateTo = useCallback((nextSection: Section, nextSubTab: SubTab = 'chat', replace = false) => {
+    setShowSources(false);
+    setSection(nextSection);
+    setSubTab(nextSubTab);
+    if (typeof window === 'undefined') return;
+    const targetUrl = sectionPath(nextSection, nextSubTab);
+    const currentUrl = window.location.pathname + window.location.search;
+    if (currentUrl !== targetUrl) {
+      if (replace) window.history.replaceState({ section: nextSection, subTab: nextSubTab }, '', targetUrl);
+      else window.history.pushState({ section: nextSection, subTab: nextSubTab }, '', targetUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname === '/') {
+      const targetUrl = sectionPath(initialSection, initialSubTab);
+      window.history.replaceState({ section: initialSection, subTab: initialSubTab }, '', targetUrl);
+    }
+    const onPopState = () => {
+      const parsed = parseWorkspaceLocation(window.location.pathname, window.location.search);
+      setShowSources(false);
+      setSection(parsed.section);
+      setSubTab(parsed.subTab);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [initialSection, initialSubTab]);
   const [chats, setChats] = useState(initialChats);
   const [busy, setBusy] = useState<ActiveChatSection | null>(null);
   const [loading, setLoading] = useState<Section | null>(null);
@@ -564,7 +605,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     try {
       const result = await authClient.signOut();
       if (result.error) throw new Error(result.error.message);
-      window.location.reload();
+      window.location.assign('/');
     } catch {
       setSignOutError('Could not sign out. Try again.');
     }
@@ -863,12 +904,10 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
       if (data.navigate) {
         if (data.navigate === 'study') {
-          setSection('notes');
-          setSubTab('study');
+          navigateTo('notes', 'study');
           actions.push('Opened Study tools');
         } else {
-          setSection(data.navigate);
-          setSubTab('chat');
+          navigateTo(data.navigate, 'chat');
           actions.push(`Opened ${sections[data.navigate].label}`);
         }
       }
@@ -925,7 +964,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 key={key}
                 className={section === key ? 'nav-item selected' : 'nav-item'}
                 aria-current={section === key ? 'page' : undefined}
-                onClick={() => { setShowSources(false); setSection(key); setSubTab('chat'); }}
+                onClick={() => navigateTo(key, 'chat')}
               >
                 <Icon size={19} /><span className="wide-label">{sections[key].label}</span><span className="short-label">{key === "resume" ? "Matcher" : key === "notes" ? "Notes" : sections[key].label}</span>
               </button>
@@ -981,16 +1020,12 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                   <button className="sample" onClick={() => { setLoadError(''); setReload(reload + 1); }}>Retry loading your workspace</button>
                 </>
               ) : (
-                <p role="status">Loading your workspace...</p>
+                <OrbitalLoader label="Loading your workspace..." size={10} />
               )}
             </div>
           ) : section === 'history' ? (
             <HistoryPanel
-              onOpenWorkspace={(_target, openStudy) => {
-                setShowSources(false);
-                setSection('notes');
-                setSubTab(openStudy ? 'study' : 'chat');
-              }}
+              onOpenWorkspace={(_target, openStudy) => navigateTo('notes', openStudy ? 'study' : 'chat')}
             />
           ) : section === 'editor' ? (
             <CvEditorPanel
@@ -1035,7 +1070,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       role="tab"
                       aria-selected={subTab === 'chat'}
                       className={subTab === 'chat' ? 'ov-mode active' : 'ov-mode'}
-                      onClick={() => { setShowSources(false); setSubTab('chat'); }}
+                      onClick={() => navigateTo(section, 'chat')}
                     >
                       <Quote size={13} /> Chat
                     </button>
@@ -1044,7 +1079,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       role="tab"
                       aria-selected={subTab === 'study'}
                       className={subTab === 'study' ? 'ov-mode active' : 'ov-mode'}
-                      onClick={() => { setShowSources(false); setSubTab('study'); }}
+                      onClick={() => navigateTo(section, 'study')}
                     >
                       <Layers size={13} /> Study {activeChat.decks.length > 0 && `(${activeChat.decks.length})`}
                     </button>
