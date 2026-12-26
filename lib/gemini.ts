@@ -952,6 +952,7 @@ export type AssistantRagSource = {
 };
 
 export type AssistantResult = {
+  originalResume?: StructuredResume;
   reply: string;
   changes: string[];
   updatedResume?: StructuredResume;
@@ -1091,9 +1092,10 @@ export async function runResumeAssistant({
   });
   const correction = exactChange(instruction);
   const editing = /\b(add|update|change|replace|edit|rewrite|improve|shorten|fix|correct|highlight|bold|remove|delete|tailor|polish|reword|convert|generate|create)\b/i.test(instruction);
+  let originalResume: StructuredResume | undefined;
   if (!preserveMode && !resumeData && plainResume?.trim() && editing) {
     // Establish an independent baseline before giving the assistant an editing instruction.
-    resumeData = (await extractStructuredResume(plainResume, pdfBytes, pdfLinks)).resumeData;
+    originalResume = resumeData = (await extractStructuredResume(plainResume, pdfBytes, pdfLinks)).resumeData;
   }
   const usePatchMode = !preserveMode && Boolean(resumeData);
   if (resumeData && !preserveMode && /^(?:please )?(?:generate|convert|create) (?:my |a )?(?:resume|cv)(?: from (?:the |my )?(?:text|pdf))?[.!]?$/i.test(instruction)) {
@@ -1114,7 +1116,7 @@ export async function runResumeAssistant({
       return { reply: 'Review this correction.', changes, updatedLatex: reassembleLatexDocument(latexParts, next), warnings: [] };
     }
     const updatedResume = correctField(resumeData!, correction);
-    return updatedResume ? { reply: 'Review this correction.', changes, updatedResume, warnings: [] } : blocked();
+    return updatedResume ? { reply: 'Review this correction.', changes, originalResume, updatedResume, warnings: [] } : blocked();
   }
   if (!process.env.GEMINI_API_KEY?.trim() || !generationModel()) {
     throw new Error('Set GEMINI_API_KEY and GEMINI_MODEL to use the AI Assistant.');
@@ -1202,6 +1204,7 @@ export async function runResumeAssistant({
           ? 'Done — I highlighted the key technologies and metrics directly in your Projects preview.'
           : 'Done — applied your request immediately.',
         changes: localChanges,
+        originalResume,
         updatedResume,
         stylePatch: Object.keys(stylePatch).length ? stylePatch : undefined,
         cvFileName: cvFileNameNext,
@@ -1436,6 +1439,7 @@ export async function runResumeAssistant({
   return {
     reply: replyText,
     changes: changesList,
+    originalResume,
     updatedResume,
     updatedLatex,
     stylePatch,
