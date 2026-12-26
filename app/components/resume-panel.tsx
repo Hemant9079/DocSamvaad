@@ -513,6 +513,7 @@ export function ResumePanel({
 
   async function regenerateLatex() {
     if (tailoring || !selectedKeywords.length || !effectiveResumeText.trim()) return;
+    if (!window.confirm('Only add skills you actually have. Confirm every item below before continuing.\n\n' + selectedKeywords.join(', '))) return;
     setTailoring(true);
     setTailorError('');
     const mode = texSource.trim() ? 'preserve' : 'template';
@@ -526,6 +527,7 @@ export function ResumePanel({
           source,
           mode,
           selectedKeywords,
+          skillsConfirmed: true,
           description,
           fontSize: style.fontSize === '11pt' ? '11pt' : '10pt',
           style,
@@ -1077,15 +1079,6 @@ export function ResumePanel({
                             </button>
                           </div>
                           <div className="kw-bulk-actions">
-                            {match.requiredMissing.length > 0 && (
-                              <button
-                                type="button"
-                                className="link-button"
-                                onClick={() => setSelectedKeywords([...new Set([...selectedKeywords, ...match.requiredMissing.slice(0, 8)])])}
-                              >
-                                Select core
-                              </button>
-                            )}
                             {selectedKeywords.length > 0 && (
                               <button type="button" className="link-button" onClick={() => setSelectedKeywords([])}>
                                 Clear

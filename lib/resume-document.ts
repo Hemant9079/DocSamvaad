@@ -1070,18 +1070,28 @@ export function extractTechStackPhrases(resume: StructuredResume, sectionFilter 
  * Deterministic offline fallback parser used only when every Gemini model is overloaded (503/timeout).
  * Preserves name, contacts, Skills rows, and entry sections from extracted PDF text plus real hyperlinks.
  */
+export function normalizeResumeLineBreaks(text: string) {
+  // Join soft hyphens and common word fragments, keeping compound terms hyphenated.
+  return text.replace(/\u00ad[ \t]*\r?\n[ \t]*/g, '')
+    .replace(/([a-z]{3,})-[ \t]*\r?\n[ \t]*([a-z]+)\b/g, (_, left: string, right: string) => {
+      if (/^(?:grated|grating|gration|mentation|tion|tions|ment|ments|ability|ization|formance|cation|cations)$/.test(right)) return left + right;
+      if (/^(?:based|driven|level|time|end|side|first|scale|ready|friendly)$/.test(right)) return left + '-' + right;
+      return _;
+    });
+}
+
 export function parseResumeTextFallback(
   plainText: string,
   pdfLinks: Array<{ label: string; url: string }> = [],
 ): StructuredResume | null {
-  const lines = plainText
+  const lines = normalizeResumeLineBreaks(plainText)
     .replace(/\r/g, '')
     .split('\n')
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
   if (lines.length < 3) return null;
 
-  const headingRe = /^(SUMMARY|PROFILE|OBJECTIVE|TECHNICAL\s+SKILLS|SKILLS|EXPERIENCE|WORK\s+EXPERIENCE|INTERNSHIPS?|PROJECTS?|TRAINING|CERTIFICATIONS?|CERTIFICATES?|ACHIEVEMENTS?|AWARDS?|EDUCATION|PUBLICATIONS?)\s*:?$/i;
+  const headingRe = /^(SUMMARY|PROFILE|PROFESSIONAL SUMMARY|CAREER OBJECTIVE|OBJECTIVE|CORE SKILLS|TECHNICAL\s+SKILLS|SKILLS|EXPERIENCE|WORK\s+EXPERIENCE|PROFESSIONAL EXPERIENCE|EMPLOYMENT HISTORY|ACADEMIC PROJECTS|PERSONAL PROJECTS|INTERNSHIPS?|PROJECTS?|TRAINING|CERTIFICATIONS?|CERTIFICATES?|ACHIEVEMENTS?|AWARDS?|EDUCATION|PUBLICATIONS?)\s*:?$/i;
   const firstSectionIdx = lines.findIndex((line) => headingRe.test(line));
   const headerLines = firstSectionIdx > 0 ? lines.slice(0, firstSectionIdx) : lines.slice(0, 4);
   const name = headerLines[0].slice(0, 100);
@@ -1100,16 +1110,22 @@ export function parseResumeTextFallback(
   if (phoneMatch) contacts.push({ label: 'Mobile', value: phoneMatch[0].trim() });
 
   const bodyLines = firstSectionIdx >= 0 ? lines.slice(firstSectionIdx) : lines.slice(headerLines.length);
+  // Identical PDF link labels refer to different projects in reading order.
+  const available = pdfLinks.filter(l => !contacts.some(c => c.url === l.url));
+  function takeLink(label: string) {
+    const index = available.findIndex(l => l.label.trim().toLowerCase() === label.toLowerCase());
+    return index < 0 ? undefined : available.splice(index, 1)[0].url;
+  }
   const sections: ResumeSection[] = [];
   let summary: string | undefined;
   let currentHeading = '';
   let buffer: string[] = [];
 
-  const dateRe = /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z']*\.?\s*\d{2,4}(?:\s*[–\-—]\s*(?:Present|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z']*\.?\s*\d{2,4}))?)$/i;
+  const dateRe = /\b((?:19|20)\d{2}(?:\s*[–\-—]\s*(?:Present|Current|(?:19|20)\d{2}))?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z']*\.?\s*\d{2,4}(?:\s*[–\-—]\s*(?:Present|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z']*\.?\s*\d{2,4}))?)$/i;
 
   const flushSection = () => {
     if (!currentHeading || !buffer.length) return;
-    if (/^(SUMMARY|PROFILE|OBJECTIVE)$/i.test(currentHeading)) {
+    if (/^(SUMMARY|PROFILE|PROFESSIONAL SUMMARY|CAREER OBJECTIVE|OBJECTIVE)$/i.test(currentHeading)) {
       summary = buffer.join(' ').slice(0, 600);
       return;
     }
@@ -1136,7 +1152,7 @@ export function parseResumeTextFallback(
       const isBullet = /^[•\-*]\s*/.test(rawLine);
       const cleaned = rawLine.replace(/^[•\-*]\s*/, '').trim();
       if (!cleaned) continue;
-      if (isBullet && entries.length > 0) {
+      if ((isBullet || /^tech\s*stack\s*:/i.test(cleaned)) && entries.length > 0) {
         if (/^tech\s*stack\s*:/i.test(cleaned)) {
           entries[entries.length - 1].techStack = cleaned.replace(/^tech\s*stack\s*:\s*/i, '').trim();
         } else {
@@ -1144,17 +1160,34 @@ export function parseResumeTextFallback(
         }
         continue;
       }
-      const dateMatch = cleaned.match(dateRe);
-      const date = dateMatch ? dateMatch[1].trim() : undefined;
+      const dateMatch = cleaned.match(/\[Start Month\]\s*[–—-]\s*\w+\s+\d{4}$/i) ?? cleaned.match(dateRe);
+      const prev = entries.at(-1);
+      if (prev && !dateMatch && !cleaned.includes('|') && /projects?|training|experience/i.test(currentHeading)) {
+        if (prev.techStack && (/[,;]$/.test(prev.techStack) || cleaned.includes(',') && prev.techStack.length >= 70)) {
+          prev.techStack += ' ' + cleaned;
+          continue;
+        }
+        const last = prev.bullets.at(-1);
+        if (!prev.techStack && last && !/[.!?]$/.test(last) && (last.length >= 90 || /^[a-z]/.test(cleaned))) {
+          prev.bullets[prev.bullets.length - 1] += ' ' + cleaned;
+          continue;
+        }
+      }
+      const date = dateMatch && dateMatch.index ? dateMatch[0].trim() : undefined;
+      if (dateMatch?.index === 0 && entries.length && !entries.at(-1)!.date) {
+        entries.at(-1)!.date = cleaned;
+        continue;
+      }
       const withoutDate = date ? cleaned.slice(0, dateMatch!.index).trim() : cleaned;
       const segments = withoutDate.split('|').map((s) => s.trim()).filter(Boolean);
       const title = segments[0] || cleaned;
       const extraLinks = segments.slice(1)
         .filter((s) => /^(github|live|demo|certificate|verify)$/i.test(s))
-        .map((label) => ({ label, url: pdfLinks.find((l) => l.label.toLowerCase() === label.toLowerCase())?.url }));
+        .map((label) => ({ label, url: takeLink(label) }));
       const subtitleParts = segments.slice(1).filter((s) => !/^(github|live|demo|certificate|verify)$/i.test(s));
-      if (entries.length > 0 && !date && !extraLinks.length && cleaned.length < 95 && /education/i.test(currentHeading) && !entries[entries.length - 1].subtitle) {
-        entries[entries.length - 1].subtitle = cleaned;
+      if (prev && !extraLinks.length && /education/i.test(currentHeading) && !prev.subtitle && (!date || !prev.date)) {
+        prev.subtitle = withoutDate;
+        if (date) prev.date = date;
       } else {
         entries.push({
           title,

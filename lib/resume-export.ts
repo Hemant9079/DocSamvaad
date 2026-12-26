@@ -231,11 +231,11 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   const style = normalizeResumeStyle(rawStyle);
   const compact = style.spacing === 'compact';
   const sans = style.fontFamily === 'sans';
-  const [ar, ag, ab] = hexToRgb01(style.accentColor);
-  const [lr, lg, lb] = hexToRgb01(style.linkColor ?? style.accentColor);
-  const accentFill = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} rg`;
-  const linkFill = `${pdfNum(lr)} ${pdfNum(lg)} ${pdfNum(lb)} rg`;
-  const accentStroke = `${pdfNum(ar)} ${pdfNum(ag)} ${pdfNum(ab)} RG`;
+  // Two decimal places shift 8-bit RGB channels when the PDF is read back.
+  const rgb = (hex: string) => hexToRgb01(hex).map(channel => channel.toFixed(5)).join(' ');
+  const accentFill = rgb(style.accentColor) + ' rg';
+  const linkFill = rgb(style.linkColor ?? style.accentColor) + ' rg';
+  const accentStroke = rgb(style.accentColor) + ' RG';
   const bodyFill = '0 0 0 rg';
 
   const pageW = style.pageSize === 'letter' ? 612 : 595.28;
@@ -245,7 +245,7 @@ export function buildResumePdfBytes(data: StructuredResume, rawStyle?: Partial<R
   const renderPages = (density: number): PdfPage[] => {
     const tight = compact || density < 1;
     const baseSize = numericFontSize(style.fontSize) * (compact ? 0.94 : 0.996) * density;
-    const marginTop = (style.marginTop ?? 28.2) * (density < 1 ? 0.85 : 1);
+    const marginTop = style.marginTop ?? 28.2;
     const marginBottom = tight ? 22 : 28;
     const contentW = pageW - marginX * 2;
     const lineH = baseSize * (tight ? 1.15 : 1.22);
