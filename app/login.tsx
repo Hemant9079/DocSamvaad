@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
-import { ArrowRight, BookOpen, Eye, EyeOff } from 'lucide-react';
+import { ArrowRight, BookOpen, BriefcaseBusiness, Eye, EyeOff, FilePenLine } from 'lucide-react';
 import { ThemeToggle } from './components/theme-toggle';
 
 const client = createAuthClient();
@@ -45,7 +45,11 @@ export function Login({ configured }: { configured: boolean }) {
           <ThemeToggle />
         </header>
         <h1 id="login-heading">{registering ? 'Create your account' : 'Welcome back'}</h1>
-        <p>{registering ? 'Keep your notes, study sets and CVs together.' : 'Sign in to pick up where you left off.'}</p>
+        <ul className="login-tools" aria-label="What you can do in DocSamvaad">
+          <li><BookOpen aria-hidden="true" />Study PDFs with flashcards and quizzes</li>
+          <li><BriefcaseBusiness aria-hidden="true" />Match your resume to a job description</li>
+          <li><FilePenLine aria-hidden="true" />Edit, preview and export your CV</li>
+        </ul>
         {configured ? (
           <>
             <form method="post" onSubmit={submit} className="login-form">

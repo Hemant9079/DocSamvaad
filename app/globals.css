@@ -783,7 +783,10 @@ small { color: var(--muted); font-size: 11px; }
 .login-card header button { border-radius: 50%; width: 42px; height: 42px; background: var(--tint); color: var(--primary); }
 .login-card h1 { margin-top: 28px; font: bold clamp(27px, 4vw, 36px)/1.15 Georgia, serif; letter-spacing: -.035em; }
 .login-card > p { margin-top: 8px; font-size: 14px; line-height: 1.5; color: var(--muted); }
-.login-card .login-form { gap: 18px; margin-top: 28px; }
+.login-tools { display: grid; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; }
+.login-tools li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 20px; }
+.login-tools svg { flex: none; width: 17px; height: 17px; margin-top: 2px; color: var(--primary); }
+.login-card .login-form { gap: 18px; margin-top: 22px; }
 .login-card .login-form input { height: 46px; font-size: 16px; font-weight: 400; min-width: 0; }
 .login-card .login-form input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
 .login-password { display: grid; gap: 5px; position: relative; }
