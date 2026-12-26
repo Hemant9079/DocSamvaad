@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
-  ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
+  ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, CircleHelp,
   Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
   Quote, RefreshCw, Sun, Trash2, X,
 } from 'lucide-react';
@@ -226,7 +226,8 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [ragEnabled, setRagEnabled] = useState(false);
   const cvDraftsHydrated = useRef(false);
 
-  const current = sections[section];
+  const initials = (name.trim() || email).split(/\s+/).slice(0, 2)
+    .map(part => Array.from(part)[0]).join('').toUpperCase();
   const activeChat = section === 'resume' || section === 'editor' || section === 'history' ? null : chats[section];
   useLayoutEffect(() => {
     const input = composerRef.current;
@@ -879,10 +880,10 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <header className="workspace-header">
         <div className="brand">
           <div className="brand-icon"><BookOpen size={22} /></div>
-          <div>DocSamvaad<span>Student workspace</span></div>
+          <div>DocSamvaad</div>
         </div>
         <nav aria-label="Workspaces">
           {(Object.keys(sections) as Section[]).map((key) => {
@@ -894,37 +895,34 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 aria-current={section === key ? 'page' : undefined}
                 onClick={() => { setShowSources(false); setSection(key); setSubTab('chat'); }}
               >
-                <Icon size={19} /><span className="wide-label">{sections[key].label}</span><span className="short-label">{key === "resume" ? "Matcher" : key === "notes" ? "Notes" : sections[key].label}</span><ChevronRight className="nav-arrow" size={15} />
+                <Icon size={19} /><span className="wide-label">{sections[key].label}</span><span className="short-label">{key === "resume" ? "Matcher" : key === "notes" ? "Notes" : sections[key].label}</span>
               </button>
             );
           })}
         </nav>
-        <div className="sidebar-footer"><LibraryBig size={17} /> Your study desk</div>
-      </aside>
+        <div className="account">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={darkMode ? 'Light mode' : 'Dark mode'}
+            onClick={toggleTheme}
+          >
+            {darkMode ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+          <button type="button" className="avatar" aria-label="Account menu" popoverTarget="profile-menu" title={name}>
+            {initials}
+          </button>
+          <div id="profile-menu" popover="auto">
+            <strong>{name}</strong>
+            <small>{email}</small>
+            <button onClick={() => void signOut()}><LogOut size={16} /> Sign out</button>
+            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
+          </div>
+        </div>
+      </header>
 
       <main>
-        <header className="topbar">
-          <span>Workspace</span><ChevronRight size={15} /><strong>{current.label}</strong>
-          <div className="account">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={darkMode ? 'Light mode' : 'Dark mode'}
-              onClick={toggleTheme}
-            >
-              {darkMode ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <details className="account-menu">
-              <summary title={name}>{name} · Account</summary>
-              <div>
-            <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
-              </div>
-            </details>
-            <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button>
-          </div>
-        </header>
-
         <dialog ref={reviewDialog} className="card delete-dialog review-dialog" aria-labelledby="review-title">
           <h2 id="review-title">Review proposed changes</h2>
           {proposal && (
