@@ -680,7 +680,7 @@ export function ResumePanel({
   ) : undefined);
 
   return (
-    <section className="card cv-studio-card matcher-studio-card" aria-labelledby="matcher-heading">
+    <section className="card cv-studio-card resume-studio matcher-studio-card" aria-labelledby="matcher-heading">
       <div className="cv-studio-topbar">
         <div className="cv-studio-inputs">
           <input

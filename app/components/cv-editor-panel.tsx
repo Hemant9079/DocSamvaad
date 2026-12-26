@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import {
   ArrowDownToLine, Bold, Bookmark, Check, Download, ExternalLink, FileCode2,
-  FileText, Italic, Play, Redo2, Sparkles, Undo2,
+  FileText, Italic, Play, Redo2, MessageSquare, Undo2,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
 import {
@@ -16,6 +16,27 @@ import { safeFileSlug } from '@/lib/study';
 import { AiAssistantPanel } from './ai-assistant';
 import type { AssistantChatMessage, TailoredLatexResponse } from './ai-assistant';
 import { ScaledPaperPreview } from './scaled-paper-preview';
+
+const templates = [
+  { name: 'Classic', accentColor: '#24354D', fontFamily: 'serif', headerAlign: 'center', spacing: 'normal' },
+  { name: 'Modern', accentColor: '#205D9C', fontFamily: 'sans', headerAlign: 'left', spacing: 'normal' },
+  { name: 'Compact', accentColor: '#226450', fontFamily: 'sans', headerAlign: 'left', spacing: 'compact' },
+] as const;
+
+const starter: StructuredResume = {
+  name: 'Your Name',
+  contacts: [{ label: 'Email', value: 'name@example.com' }],
+  summary: 'Describe your role, experience and area of expertise.',
+  sections: [
+    { kind: 'entries', heading: 'Experience', entries: [
+      { title: 'Job title', subtitle: 'Company', date: 'Start – End', bullets: ['Describe a contribution and its measurable impact.'] },
+    ] },
+    { kind: 'skills', heading: 'Skills', skills: [{ category: 'Tools', items: 'List your relevant skills' }] },
+    { kind: 'entries', heading: 'Education', entries: [
+      { title: 'Degree', subtitle: 'Institution', date: 'Year', bullets: [] },
+    ] },
+  ],
+};
 
 const MAX_TEX_BYTES = 100_000;
 
@@ -119,12 +140,13 @@ export function CvEditorPanel({
     ? renderResumeLatex(tailored.resumeData, style)
     : (tailored?.latex || texSource || '');
 
-  // Keep editor draft synced whenever AI Agent, upload, or undo changes the CV externally.
+  // Keep editor draft synced whenever AI Assistant, upload, or undo changes the CV externally.
   useEffect(() => {
     if (!dirty) setDraft(activeLatex);
   }, [activeLatex, dirty]);
 
   function pushDraft(next: string) {
+    onSavedHistoryChange(false);
     setUndoStack((prev) => [...prev.slice(-29), draft]);
     setRedoStack([]);
     setDraft(next);
@@ -285,8 +307,8 @@ export function CvEditorPanel({
       setLeftTab('code');
       setNotice(
         data.readDirectlyFromPdf
-          ? `Matched original PDF (${resolvedStyle.pageSize?.toUpperCase()}, ${resolvedStyle.accentColor} accent, ${resolvedStyle.fontFamily}). Edit LaTeX or switch to Agent!`
-          : 'Converted saved CV text to editable LaTeX. Edit directly or switch to Agent!',
+          ? `Matched original PDF (${resolvedStyle.pageSize?.toUpperCase()}, ${resolvedStyle.accentColor} accent, ${resolvedStyle.fontFamily}). Edit LaTeX or switch to Assistant!`
+          : 'Converted saved CV text to editable LaTeX. Edit directly or switch to Assistant!',
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not analyze your CV.');
@@ -380,10 +402,10 @@ export function CvEditorPanel({
 
   const lineCount = Math.max(1, draft.split('\n').length);
   const slug = safeFileSlug(cvFileName, 'resume');
-  const exportLatex = draft.trim() || activeLatex;
+  const exportLatex = dirty ? draft.trim() : activeLatex;
 
   return (
-    <section className="card resume-card cv-studio-card" aria-labelledby="cv-studio-heading">
+    <section className="card cv-studio-card resume-studio editor-studio-card" aria-labelledby="cv-studio-heading">
       <div className="cv-studio-topbar">
         <div className="cv-studio-inputs">
           <input
@@ -419,7 +441,7 @@ export function CvEditorPanel({
               disabled={analyzing}
               onClick={() => void convertSourceToLatex(resume, Boolean(resumeName), resumeName || 'Saved CV')}
             >
-              <Sparkles size={14} /> Convert saved CV
+              <FileText size={14} /> Convert saved CV
             </button>
           )}
         </div>
@@ -439,13 +461,21 @@ export function CvEditorPanel({
               onSavedHistoryChange(false);
             }}
           />
+          <button
+            type="button"
+            className="overleaf-recompile-btn"
+            disabled={!draft.trim() || analyzing}
+            onClick={() => recompile()}
+          >
+            <Play size={13} fill="currentColor" /> Recompile
+          </button>
           <details className="export-menu">
             <summary>Export</summary>
             <div>
           <button
             type="button"
             className="sample inline-btn"
-            disabled={!tailored?.resumeData}
+            disabled={dirty || !tailored?.resumeData}
             onClick={() => tailored?.resumeData && downloadResumePdf(tailored.resumeData, style, `${slug}.pdf`)}
           >
             <FileText size={14} /> PDF
@@ -453,7 +483,7 @@ export function CvEditorPanel({
           <button
             type="button"
             className="sample inline-btn"
-            disabled={!tailored?.resumeData}
+            disabled={dirty || !tailored?.resumeData}
             onClick={() => tailored?.resumeData && downloadResumeDocx(tailored.resumeData, style, `${slug}.docx`)}
           >
             <Download size={14} /> DOCX
@@ -479,7 +509,7 @@ export function CvEditorPanel({
           <button
             type="button"
             className="sample inline-btn"
-            disabled={!exportLatex || saving || savedHistory}
+            disabled={!exportLatex || saving || savedHistory || dirty}
             onClick={() => void saveToHistory()}
           >
             {savedHistory ? <Check size={14} /> : <Bookmark size={14} />}
@@ -499,17 +529,17 @@ export function CvEditorPanel({
         {previewOnly ? 'Back to editor' : 'Preview'}
       </button>
       <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
-        {/* LEFT PANE: main.tex code editor OR AI Agent */}
+        {/* LEFT PANE: main.tex code editor OR AI Assistant */}
         <div className="overleaf-left">
           <div className="overleaf-left-header">
             <div className="overleaf-file-tab">
               <FileCode2 size={14} />
               <span id="cv-studio-heading">main.tex</span>
               <span className={dirty ? 'tex-status dirty' : 'tex-status'}>
-                {dirty ? 'Modified' : 'Synced'}
+                {dirty ? 'Recompile to save' : draft ? 'Up to date' : 'New'}
               </span>
             </div>
-            <div className="overleaf-mode-switch" role="tablist" aria-label="Editor or AI Agent">
+            <div className="overleaf-mode-switch" role="tablist" aria-label="Editor or AI Assistant">
               <button
                 type="button"
                 role="tab"
@@ -526,13 +556,41 @@ export function CvEditorPanel({
                 className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
                 onClick={() => setLeftTab('agent')}
               >
-                <Sparkles size={13} /> Agent
+                <MessageSquare size={14} /> Assistant
               </button>
             </div>
           </div>
 
           {leftTab === 'code' ? (
             <>
+              {!draft.trim() && !activeLatex && !analyzing && (
+                <div className="cv-starters">
+                  <h3>Start with a template</h3>
+                  <div>
+                    {templates.map(({ name, ...preset }) => (
+                      <button key={name} type="button" onClick={() => {
+                        const nextStyle = { ...style, ...preset, linkColor: preset.accentColor };
+                        const latex = renderResumeLatex(starter, nextStyle);
+                        onStyleChange(nextStyle);
+                        onTailoredChange({
+                          latex, resumeData: starter, style: nextStyle, mode: 'template',
+                          preambleLocked: false, changesSummary: [], warnings: [], diff: [], afterPercent: null,
+                        });
+                        setDirty(false);
+                        setDraft(latex);
+                        onSavedHistoryChange(false);
+                        setNotice('Replace the sample text with your details, then recompile.');
+                      }}>
+                        <span className="cv-miniature" aria-hidden="true" style={{ color: preset.accentColor, textAlign: preset.headerAlign, fontFamily: preset.fontFamily === 'serif' ? 'Georgia, serif' : 'sans-serif' }}>
+                          <b>Your Name</b><i /><i /><i />
+                          {preset.spacing === 'compact' && <i />}
+                        </span>
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="overleaf-format-bar">
                 <button type="button" className="ov-tool-btn" title="Undo edit" disabled={!undoStack.length} onClick={handleUndoCode}>
                   <Undo2 size={14} />
@@ -570,7 +628,7 @@ export function CvEditorPanel({
                   aria-label="LaTeX resume code"
                   spellCheck={false}
                   wrap="off"
-                  placeholder={'Paste your LaTeX CV here, or click "Upload CV PDF" above to auto-generate matching LaTeX…'}
+                  placeholder="Paste LaTeX here…"
                   value={draft}
                   onScroll={(event) => {
                     if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop;
@@ -588,6 +646,7 @@ export function CvEditorPanel({
           ) : (
             <div className="overleaf-agent-wrap">
               <AiAssistantPanel
+                icon={MessageSquare}
                 messages={assistantMessages}
                 busy={assistantBusy}
                 undoCount={undoCount}
@@ -607,22 +666,13 @@ export function CvEditorPanel({
           resumeData={tailored?.resumeData}
           style={style}
           busy={assistantBusy}
-          busyLabel="Agent updating preview…"
-          barLeft={(
-            <button
-              type="button"
-              className="overleaf-recompile-btn"
-              disabled={!draft.trim() && !activeLatex}
-              onClick={() => recompile()}
-            >
-              <Play size={13} fill="currentColor" /> Recompile
-            </button>
-          )}
+          busyLabel="Assistant updating preview…"
+          barLeft={<span className="ov-bar-title">{dirty ? "Preview · recompile to update" : "CV preview"}</span>}
           emptyNode={(
             <div className="overleaf-empty-preview">
               <FileCode2 size={32} strokeWidth={1.3} />
-              <h3>No CV preview yet</h3>
-              <p>{draft.trim() ? 'Recompile to preview your latest changes.' : 'Import a CV or paste LaTeX in the editor.'}</p>
+              <h3>Preview your CV</h3>
+              <p>{draft.trim() ? 'Recompile to preview your latest changes.' : 'Choose a template, import a CV or paste LaTeX in the editor.'}</p>
               <div className="ov-empty-actions">
                 <button className="ov-bar-btn" disabled={analyzing} onClick={() => pdfInput.current?.click()}>Upload PDF</button>
                 <button className="ov-bar-btn" disabled={analyzing} onClick={() => texInput.current?.click()}>Import .tex</button>
