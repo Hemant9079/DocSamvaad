@@ -1011,7 +1011,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               onAssistantClear={() => setAssistantMessages([])}
             />
           ) : section !== 'resume' && activeChat && chatMode ? (
-            <section className="card cv-studio-card notes-studio-card" aria-labelledby="conversation-title">
+            <section className={`card cv-studio-card notes-studio-card ${subTab === 'study' ? 'study-notebook' : ''}`} aria-labelledby="conversation-title">
               <div className="cv-studio-topbar notes-toolbar">
                 <div className="cv-studio-inputs">
                   <div className="overleaf-file-tab">

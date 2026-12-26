@@ -154,7 +154,7 @@ export function StudyPanel({
       <div className="study-actions">
         <p className="study-scope">
           {documents.length
-            ? `Generate from ${scopeLabel} using Gemini:`
+            ? `Create a study set from ${scopeLabel}.`
             : 'Add a PDF first to create flashcards or practice quizzes.'}
         </p>
         <div className="study-action-buttons">
@@ -181,9 +181,9 @@ export function StudyPanel({
 
       {!decks.length ? (
         <div className="welcome study-empty">
-          <div className="welcome-icon"><Layers size={24} /></div>
-          <h3>Active recall, built in</h3>
-          <p>Create citation-backed flashcards or multiple-choice quizzes straight from your documents. Review progress is saved locally in your browser.</p>
+          <div className="study-card-stack" aria-hidden="true"><span /><span /><span /></div>
+          <h3>{documents.length ? 'Create your first study set' : 'Start with a PDF'}</h3>
+          <p>{documents.length ? 'Choose flashcards to practise recall or a quiz to test your understanding.' : 'Add a PDF in Sources to make flashcards and quizzes.'}</p>
         </div>
       ) : (
         <>
@@ -198,6 +198,7 @@ export function StudyPanel({
                   role="tab"
                   aria-selected={deck.id === activeDeckId}
                   onClick={() => {
+                    setShowSets(false);
                     setActiveDeckId(deck.id);
                     setCardIndex(0);
                     setFlipped(false);
@@ -207,7 +208,7 @@ export function StudyPanel({
                   {deck.kind === 'flashcards' ? <Layers size={15} /> : <ListChecks size={15} />}
                   <span>
                     <strong>{deck.title}</strong>
-                    <small>{new Date(deck.createdAt).toLocaleDateString()} · {deck.items.length} {deck.kind === 'flashcards' ? 'cards' : 'questions'}</small>
+                    <small>{new Date(deck.createdAt).toLocaleDateString()} · {deck.items.length} {deck.kind === 'flashcards' ? 'card' : 'question'}{deck.items.length === 1 ? '' : 's'}</small>
                   </span>
                 </button>
                 <button
@@ -231,16 +232,17 @@ export function StudyPanel({
               <div className="flashcard-view">
                 <div className="study-meta">
                   <span>Card {cardIndex + 1} of {cards.length}</span>
-                  <span className="count">{mastered}/{cards.length} reviewed well</span>
+                  <span className="count">{mastered}/{cards.length} mastered</span>
                 </div>
+                <progress className="study-progress" aria-label="Cards mastered" value={mastered} max={cards.length} />
                 <button
                   type="button"
                   className={flipped ? 'flashcard flipped' : 'flashcard'}
                   onClick={() => setFlipped(!flipped)}
                   aria-label={flipped ? 'Show question' : 'Reveal answer'}
                 >
-                  <span className="flashcard-label">{flipped ? 'Answer' : 'Question'}</span>
-                  <p>{flipped ? card.back : card.front}</p>
+                  <span className="flashcard-label">{flipped ? 'Answer' : 'Question'} <span>{cardIndex + 1} / {cards.length}</span></span>
+                  <span className="flashcard-text" key={flipped ? 'answer' : 'question'}>{flipped ? card.back : card.front}</span>
                   <small>{flipped ? 'Tap to flip back' : 'Tap to reveal answer'}</small>
                 </button>
                 <div className="flashcard-footer">
@@ -297,6 +299,7 @@ export function StudyPanel({
                     </button>
                   )}
                 </div>
+                <progress className="study-progress" aria-label="Questions answered" value={answeredCount} max={questions.length} />
                 {answeredCount === questions.length && (
                   <div className="quiz-score">
                     <strong>Score: {score} / {questions.length}</strong> ({Math.round((score / questions.length) * 100)}%)
