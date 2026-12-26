@@ -39,12 +39,12 @@ export function Login({ configured }: { configured: boolean }) {
     <main className="login-page">
       <section className="login-card" aria-labelledby="login-heading">
         <div className="login-binding" aria-hidden="true" />
-        <div className="login-pencil" aria-hidden="true" />
+        <div className="login-scholar" aria-hidden="true" />
         <header>
           <div className="brand"><BookOpen size={25} /> DocSamvaad</div>
           <ThemeToggle />
         </header>
-        <h1 id="login-heading">{registering ? 'Create your account' : 'Welcome back'}</h1>
+        <h1 key={registering ? "register" : "login"} id="login-heading">{registering ? 'Create your account' : 'Welcome back'}</h1>
         <ul className="login-tools" aria-label="What you can do in DocSamvaad">
           <li><BookOpen aria-hidden="true" />Study PDFs with flashcards and quizzes</li>
           <li><BriefcaseBusiness aria-hidden="true" />Match your resume to a job description</li>

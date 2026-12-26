@@ -706,7 +706,8 @@ small { color: var(--muted); font-size: 11px; }
   display: grid;
   min-height: 100dvh;
   place-items: center;
-  padding: 42px 24px;
+  padding: 44px 24px 118px min(39vw, 520px);
+  overflow: clip;
   background:
     linear-gradient(90deg, var(--grid) 1px, transparent 1px) 50% 50% / 28px 28px,
     linear-gradient(var(--grid) 1px, transparent 1px) 50% 50% / 28px 28px,
@@ -758,25 +759,35 @@ small { color: var(--muted); font-size: 11px; }
   background: #c5634d;
   clip-path: polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);
 }
-.login-pencil {
+.login-scholar {
   position: absolute;
-  right: -87px;
-  bottom: 26px;
-  width: 16px;
-  height: 252px;
-  transform: rotate(13deg);
-  background: linear-gradient(#d58072 7%, #9ca9ae 7% 13%, transparent 13%),
-    linear-gradient(90deg,#c4892b 27%,#ffda7d 27% 68%,#e9ad3c 68%);
-  border-radius: 5px 5px 0 0;
-  filter: drop-shadow(4px 5px 3px #102e3933);
+  right: 100%;
+  bottom: -19%;
+  height: 122%;
+  aspect-ratio: 1;
+  transform: translateX(38%);
+  background: url('/marble-scholar.webp') center / contain no-repeat;
+  filter: sepia(.42) saturate(.85) drop-shadow(0 8px 14px #1a243222);
+  pointer-events: none;
+  z-index: 1;
+  mask-image: linear-gradient(to right, transparent, black 8%), linear-gradient(to top, transparent, black 7%);
+  mask-composite: intersect;
 }
-.login-pencil::after {
-  content: "";
-  position: absolute;
-  inset: 100% 0 auto;
-  height: 26px;
-  background: linear-gradient(#eac398 70%, #26313d 70%);
-  clip-path: polygon(0 0,100% 0,50% 100%);
+:root[data-theme="dark"] .login-scholar {
+  filter: drop-shadow(0 8px 18px #040d1990);
+}
+.login-page .login-card { isolation: isolate; }
+@media (prefers-reduced-motion: no-preference) {
+  .login-scholar { animation: scholar-settle 1s ease-out; }
+  @keyframes scholar-settle {
+    from { opacity: .65; translate: 0 4px; }
+    to { opacity: 1; translate: none; }
+  }
+  .login-card h1 { animation: turn-heading .3s ease-out; transform-origin: left; }
+  @keyframes turn-heading {
+    from { opacity: .4; transform: perspective(600px) rotateY(-16deg); }
+    to { opacity: 1; transform: none; }
+  }
 }
 .login-card header { display: flex; align-items: center; justify-content: space-between; }
 .login-card .brand { padding: 0; gap: 8px; color: var(--primary); }
@@ -797,11 +808,12 @@ small { color: var(--muted); font-size: 11px; }
 .login-card .primary:hover:not(:disabled) { background: var(--primary-dark); color: var(--surface-input); }
 .login-card footer { margin-top: 20px; text-align: center; color: var(--muted); font-size: 14px; }
 .login-card footer button { color: var(--primary); background: transparent; border: 0; padding: 6px 0; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 760px) {
-  .login-pencil { display: none; }
+@media (max-width: 970px) {
+  .login-page { padding: 144px 24px 34px; }
+  .login-scholar { height: 270px; right: auto; left: 50%; bottom: 100%; transform: translate(-42%, 52%); clip-path: inset(0 32% 52% 0); mask-image: none; }
 }
 @media (max-width: 540px) {
-  .login-page { --gutter: 23px; padding: 24px 17px 34px 21px; }
+  .login-page { --gutter: 23px; padding: 144px 17px 34px 21px; }
   .login-card { padding: 22px 18px 22px 38px; }
   .login-binding { left: -9px; transform: scaleX(.68); transform-origin: left; }
   .login-card::after { right: 72px; height: 28px; width: 16px; }
