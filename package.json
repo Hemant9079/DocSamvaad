@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "next build --webpack",
+    "build": "node scripts/ensure-resume-versions.mjs && next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/study.test.ts tests/latex.test.ts tests/resume-document.test.ts tests/resume-accuracy.test.ts tests/resume-review.test.ts",
