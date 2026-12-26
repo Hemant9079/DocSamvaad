@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import {
-  ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Layers, ListChecks, RotateCcw, Sparkles, Trash2, XCircle,
+  ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, Layers, ListChecks, RotateCcw, Trash2, XCircle,
 } from 'lucide-react';
 import type { ChatSection, Citation, Flashcard, QuizQuestion, SavedDocument, StudyDeck, StudyDeckKind } from '@/lib/study';
 
@@ -181,7 +181,7 @@ export function StudyPanel({
 
       {!decks.length ? (
         <div className="welcome study-empty">
-          <div className="welcome-icon"><Sparkles size={24} /></div>
+          <div className="welcome-icon"><Layers size={24} /></div>
           <h3>Active recall, built in</h3>
           <p>Create citation-backed flashcards or multiple-choice quizzes straight from your documents. Review progress is saved locally in your browser.</p>
         </div>

@@ -6,7 +6,7 @@ import { createAuthClient } from 'better-auth/react';
 import {
   ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, ChevronRight, CircleHelp,
   Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
-  Quote, RefreshCw, Sparkles, Sun, Trash2, X,
+  Quote, RefreshCw, Sun, Trash2, X,
 } from 'lucide-react';
 import { buildLineDiff, latexToPlainText } from '@/lib/latex';
 import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
@@ -1012,7 +1012,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
             />
           ) : section !== 'resume' && activeChat && chatMode ? (
             <section className="card cv-studio-card notes-studio-card" aria-labelledby="conversation-title">
-              <div className="cv-studio-topbar studio-dark-bar">
+              <div className="cv-studio-topbar notes-toolbar">
                 <div className="cv-studio-inputs">
                   <div className="overleaf-file-tab">
                     <BookOpen size={14} />
@@ -1064,11 +1064,14 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       </button>
                     </>
                   )}
+                  <button type="button" className="sample sources-toggle mobile-sources" aria-expanded={showSources} onClick={() => setShowSources(!showSources)}>
+                    {showSources ? "Back to workspace" : "Sources (" + activeChat.documents.length + ")"}
+                  </button>
+                  <button type="button" className="sample sources-toggle desktop-sources" aria-expanded={!collapseSources} onClick={() => setCollapseSources(!collapseSources)}>
+                    {collapseSources ? "Show sources" : "Hide sources"}
+                  </button>
                 </div>
               </div>
-
-              <button type="button" className="sample sources-toggle mobile-sources" aria-expanded={showSources} onClick={() => setShowSources(!showSources)}>{showSources ? "Back to workspace" : "Sources (" + activeChat.documents.length + ")"}</button>
-              <button type="button" className="sample sources-toggle desktop-sources" aria-expanded={!collapseSources} onClick={() => setCollapseSources(!collapseSources)}>{collapseSources ? "Show sources" : "Hide sources"}</button>
               <div className={["notes-studio-split", showSources && "sources-open", collapseSources && "sources-collapsed"].filter(Boolean).join(" ")}>
                 <div className="notes-main-pane">
                   {subTab === 'study' ? (
@@ -1091,12 +1094,17 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       <div className="thread notes-thread" ref={threadRef} aria-live="polite">
                       {!turnCount && (
                         <div className="welcome">
-                          <div className="welcome-icon"><Sparkles size={24} /></div>
+                          <div className="notes-paper-stack" aria-hidden="true">
+                            <div className="notes-paper">
+                              <span>PDF</span>
+                              <i /><i /><i /><i />
+                            </div>
+                          </div>
                           <h3>{activeChat.documents.length ? "What would you like to know?" : "Start with a PDF"}</h3>
                           <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : 'Add a PDF up to 4 MB to ask your first question.'}</p>
                           {!activeChat.documents.length ? (
                             <div className="start-actions">
-                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}>Upload PDF</button>
+                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}><FileText size={15} /> Upload PDF</button>
                               <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>Try a sample document</button>
                             </div>
                           ) : <div className="prompts">
@@ -1118,7 +1126,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                             <div className="answer">
                               <div className="answer-heading-row">
                                 <div className="answer-heading">
-                                  <Sparkles size={16} /> DocSamvaad
+                                  <BookOpen size={16} /> DocSamvaad
                                   {answer && (
                                     <span className={answer.mode === 'generated' ? 'mode-pill generated' : 'mode-pill excerpts'}>
                                       {answer.mode === 'generated' ? 'AI summary' : 'Source excerpts'}
@@ -1217,7 +1225,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                             ref={composerRef}
                             rows={1}
                             aria-label="Question"
-                            placeholder="Ask a question about your PDFs… (Ctrl+K to focus)"
+                            placeholder="Ask about your PDFs…"
                             maxLength={700}
                             value={activeChat.question}
                             onKeyDown={(event) => onComposerKeyDown(event, section)}
