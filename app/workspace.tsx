@@ -4,10 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
-  ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, CircleHelp,
+  Undo2, Redo2, ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, CircleHelp,
   Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Pencil, Plus,
   Quote, RefreshCw, Trash2, X,
 } from 'lucide-react';
+import { checkpoint, planReview, stepVersion } from '@/lib/resume-review';
+import type { Versions } from '@/lib/resume-review';
+import { useChangeReview } from './components/change-review';
 import { buildLineDiff, latexToPlainText } from '@/lib/latex';
 import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
@@ -204,8 +207,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [showSources, setShowSources] = useState(false);
   const pdfInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const reviewDialog = useRef<HTMLDialogElement>(null);
-  const [proposal, setProposal] = useState<{ summary: string[]; content: string } | null>(null);
+  const {requestReview, dialog} = useChangeReview();
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -219,7 +221,14 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [cvFileName, setCvFileName] = useState('tailored-resume');
   const [savedHistory, setSavedHistory] = useState(false);
   const [resumeEdited, setResumeEdited] = useState(false);
-  const [cvUndoStack, setCvUndoStack] = useState<CvUndoSnapshot[]>([]);
+  const [versions, setVersions] = useState<Versions<CvUndoSnapshot>>({past:[], future:[]});
+  const versionRef = useRef(0);
+  useLayoutEffect(() => {
+    versionRef.current++;
+  }, [resume, resumeName, texSource, tailored, cvStyle, cvFileName, description]);
+  useEffect(() => {
+    setVersions({past:[], future:[]});
+  }, [resume, resumeName, texSource, texName]);
   const [assistantMessages, setAssistantMessages] = useState<AssistantChatMessage[]>([]);
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [ragEnabled, setRagEnabled] = useState(false);
@@ -611,22 +620,38 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  function handleUndoAssistant() {
-    if (!cvUndoStack.length) return;
-    const prev = cvUndoStack[cvUndoStack.length - 1];
-    setCvUndoStack((stack) => stack.slice(0, -1));
-    setTailored(prev.tailored);
-    setCvStyle(prev.style);
-    setCvFileName(prev.cvFileName);
+  function saveVersion() {
+    setVersions(v => checkpoint(v, {tailored, style:cvStyle, cvFileName}));
+  }
+
+  function moveVersion(direction: 'undo' | 'redo') {
+    if (assistantBusy) return;
+    const step = stepVersion(versions, {tailored, style:cvStyle, cvFileName}, direction);
+    if (!step) return;
+    setVersions(step.next);
+    setTailored(step.target.tailored);
+    setCvStyle(step.target.style);
+    setCvFileName(step.target.cvFileName);
     setSavedHistory(false);
-    setAssistantMessages((msgs) => [
-      ...msgs,
-      { id: crypto.randomUUID(), role: 'assistant', text: 'Reverted the last AI edit.' },
-    ]);
+    setAssistantMessages(msgs => [...msgs, {
+      id: crypto.randomUUID(), role:'assistant', text: direction === 'undo' ? 'Undid the last CV change.' : 'Restored the CV change.',
+    }]);
+  }
+
+  const historyControls = (versions.past.length || versions.future.length) ? (
+    <div className="cv-version-controls" role="group" aria-label="Reviewed CV changes">
+      <button className="assistant-icon-pill" type="button" disabled={!versions.past.length || assistantBusy} onClick={() => moveVersion('undo')}><Undo2 size={14}/> Undo</button>
+      <button className="assistant-icon-pill" type="button" disabled={!versions.future.length || assistantBusy} onClick={() => moveVersion('redo')}><Redo2 size={14}/> Redo</button>
+    </div>
+  ) : null;
+
+  function invalidateRedo() {
+    setVersions(v => v.future.length ? {...v, future:[]} : v);
   }
 
   async function runAssistant(instruction: string) {
     if (assistantBusy || !instruction.trim()) return;
+    const revision = versionRef.current;
     const userMsg: AssistantChatMessage = { id: crypto.randomUUID(), role: 'user', text: instruction };
     const priorHistory = assistantMessages.slice(-8).map(({ role, text }) => ({ role, text }));
     setAssistantMessages((msgs) => [...msgs, userMsg]);
@@ -664,6 +689,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       const data = await response.json() as {
         reply: string;
         changes?: string[];
+        originalResume?: StructuredResume;
         updatedResume?: StructuredResume;
         updatedLatex?: string;
         stylePatch?: Partial<ResumeStyle>;
@@ -678,28 +704,33 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
       const willMutate = Boolean(data.updatedResume || data.updatedLatex || data.stylePatch || data.detectedStyle || data.cvFileName);
       if (willMutate) {
-        const dialog = reviewDialog.current;
-        if (!dialog) throw new Error('Unable to open the review dialog.');
-        const summary = [...(data.changes ?? [])];
-        if (data.cvFileName) summary.push('Rename to ' + data.cvFileName);
-        if (data.stylePatch || data.detectedStyle) summary.push('Update CV formatting');
-        if (data.saveToHistory) summary.push('Save to History');
-        if (data.download) summary.push('Export to ' + data.download);
-        const content = data.updatedLatex ?? (data.updatedResume ? structuredResumeToPlainText(data.updatedResume) : '');
-        setProposal({ summary, content });
-        dialog.returnValue = '';
-        const accepted = await new Promise<boolean>((resolve) => {
-          dialog.showModal();
-          dialog.addEventListener('close', () => resolve(dialog.returnValue === 'apply'), { once: true });
-        });
-        setProposal(null);
-        if (!accepted) {
-          setAssistantMessages((messages) => [...messages, {
-            id: crypto.randomUUID(), role: 'assistant', text: 'Changes discarded.',
+        const plan = planReview({
+          resume: tailored?.resumeData ?? data.originalResume, text: resume,
+          latex: tailored?.latex || texSource, style: cvStyle, name: cvFileName,
+        }, {...data, stylePatch: {...data.detectedStyle, ...data.stylePatch}});
+        const note = [
+          data.saveToHistory && 'Applying will save the selected result to History.',
+          data.download && 'Applying will export the selected result to ' + data.download + '.',
+        ].filter(Boolean).join(' ');
+        if (revision !== versionRef.current) throw new Error('The CV changed while processing. Please retry the edit.');
+        const accepted = await requestReview(plan.changes, note);
+        if (!accepted.length) {
+          setAssistantMessages(messages => [...messages, {
+            id: crypto.randomUUID(), role: 'assistant', text: plan.changes.length ? 'Changes discarded.' : 'No changes to review.',
           }]);
           return;
         }
-        setCvUndoStack((stack) => [...stack.slice(-9), { tailored, style: cvStyle, cvFileName }]);
+        if (revision !== versionRef.current) throw new Error('The CV changed during review. Please retry the edit.');
+        const selected = plan.apply(accepted);
+        data.updatedResume = selected.updatedResume;
+        data.updatedLatex = selected.updatedLatex;
+        data.detectedStyle = undefined;
+        data.stylePatch = selected.stylePatch;
+        data.cvFileName = selected.cvFileName;
+        data.changes = accepted.map(i => plan.changes[i].label);
+        data.reply = 'Applied ' + accepted.length + ' of ' + plan.changes.length + ' changes.';
+        saveVersion();
+        setSavedHistory(false);
       }
 
       const nextStyle: ResumeStyle = {
@@ -892,19 +923,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       </header>
 
       <main>
-        <dialog ref={reviewDialog} className="card delete-dialog review-dialog" aria-labelledby="review-title">
-          <h2 id="review-title">Review proposed changes</h2>
-          {proposal && (
-            <>
-              <ul>{proposal.summary.map((item, index) => <li key={index}>{item}</li>)}</ul>
-              {proposal.content && <pre>{proposal.content}</pre>}
-            </>
-          )}
-          <form method="dialog" className="delete-actions">
-            <button className="sample" value="discard" autoFocus>Discard</button>
-            <button className="primary" value="apply">Apply changes</button>
-          </form>
-        </dialog>
+        {dialog}
 
         <dialog
           className="card delete-dialog"
@@ -958,11 +977,11 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 setResumeEdited(false);
               }}
               style={cvStyle}
-              onStyleChange={setCvStyle}
+              onStyleChange={value => { invalidateRedo(); setCvStyle(value); }}
               tailored={tailored}
-              onTailoredChange={setTailored}
+              onTailoredChange={value => { invalidateRedo(); setTailored(value); }}
               cvFileName={cvFileName}
-              onCvFileNameChange={setCvFileName}
+              onCvFileNameChange={value => { invalidateRedo(); setCvFileName(value); }}
               savedHistory={savedHistory}
               onSavedHistoryChange={setSavedHistory}
               texSource={texSource}
@@ -970,11 +989,10 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               onTexNameChange={setTexName}
               assistantMessages={assistantMessages}
               assistantBusy={assistantBusy}
-              undoCount={cvUndoStack.length}
+              historyControls={historyControls}
               ragEnabled={ragEnabled}
               onToggleRag={() => setRagEnabled((prev) => !prev)}
               onAssistantSend={(text) => void runAssistant(text)}
-              onAssistantUndo={handleUndoAssistant}
               onAssistantClear={() => setAssistantMessages([])}
             />
           ) : section !== 'resume' && activeChat && chatMode ? (
@@ -1374,6 +1392,9 @@ export function Workspace({ name, email }: { name: string; email: string }) {
             </section>
           ) : (
             <ResumePanel
+              requestReview={requestReview}
+              saveVersion={saveVersion}
+              versionRef={versionRef}
               resume={resume}
               resumeName={resumeName}
               loading={loading === 'resume'}
@@ -1389,22 +1410,21 @@ export function Workspace({ name, email }: { name: string; email: string }) {
               texName={texName}
               onTexNameChange={setTexName}
               style={cvStyle}
-              onStyleChange={setCvStyle}
+              onStyleChange={value => { invalidateRedo(); setCvStyle(value); }}
               tailored={tailored}
-              onTailoredChange={setTailored}
+              onTailoredChange={value => { invalidateRedo(); setTailored(value); }}
               cvFileName={cvFileName}
-              onCvFileNameChange={setCvFileName}
+              onCvFileNameChange={value => { invalidateRedo(); setCvFileName(value); }}
               savedHistory={savedHistory}
               onSavedHistoryChange={setSavedHistory}
               resumeEdited={resumeEdited}
               onResumeEditedChange={setResumeEdited}
               assistantMessages={assistantMessages}
               assistantBusy={assistantBusy}
-              undoCount={cvUndoStack.length}
+              historyControls={historyControls}
               ragEnabled={ragEnabled}
               onToggleRag={() => setRagEnabled((prev) => !prev)}
               onAssistantSend={(text) => void runAssistant(text)}
-              onAssistantUndo={handleUndoAssistant}
               onAssistantClear={() => setAssistantMessages([])}
             />
           )}

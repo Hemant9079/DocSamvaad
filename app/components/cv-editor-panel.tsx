@@ -90,11 +90,10 @@ export function CvEditorPanel({
   onTexNameChange,
   assistantMessages,
   assistantBusy,
-  undoCount,
+  historyControls,
   ragEnabled,
   onToggleRag,
   onAssistantSend,
-  onAssistantUndo,
   onAssistantClear,
 }: {
   resume: string;
@@ -113,11 +112,10 @@ export function CvEditorPanel({
   onTexNameChange: (value: string) => void;
   assistantMessages: AssistantChatMessage[];
   assistantBusy: boolean;
-  undoCount: number;
+  historyControls: React.ReactNode;
   ragEnabled: boolean;
   onToggleRag: () => void;
   onAssistantSend: (text: string) => void;
-  onAssistantUndo: () => void;
   onAssistantClear: () => void;
 }) {
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -408,6 +406,7 @@ export function CvEditorPanel({
     <section className="card cv-studio-card resume-studio editor-studio-card" aria-labelledby="cv-studio-heading">
       <div className="cv-studio-topbar">
         <div className="cv-studio-inputs">
+          {dirty ? 'Recompile before reviewing changes' : historyControls}
           <input
             type="file"
             accept="application/pdf,.pdf"
@@ -648,13 +647,11 @@ export function CvEditorPanel({
               <AiAssistantPanel
                 icon={MessageSquare}
                 messages={assistantMessages}
-                busy={assistantBusy}
-                undoCount={undoCount}
+                busy={assistantBusy || dirty}
                 hasCv={Boolean(tailored || draft.trim() || resume.trim())}
                 ragEnabled={ragEnabled}
                 onToggleRag={onToggleRag}
                 onSend={onAssistantSend}
-                onUndo={onAssistantUndo}
                 onClear={onAssistantClear}
               />
             </div>

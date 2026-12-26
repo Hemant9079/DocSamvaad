@@ -9,7 +9,7 @@ import { latexToPlainText } from '@/lib/latex';
 import type { DiffLine } from '@/lib/latex';
 import {
   ACCENT_PRESETS, DEFAULT_RESUME_STYLE, normalizeEntryLayout, parseInlineBold, parseRenderedLatex,
-  parseResumeTextFallback, planSkillPlacements, renderResumeLatex, structuredResumeToPlainText,
+  ensureSelectedKeywordsIncluded, parseResumeTextFallback, planSkillPlacements, renderResumeLatex, structuredResumeToPlainText,
 } from '@/lib/resume-document';
 import type { ResumeFontFamily, ResumeHeaderAlign, ResumeSize, ResumeSpacing, ResumeStyle, StructuredResume } from '@/lib/resume-document';
 import { downloadResumeDocx, downloadResumePdf, emphasizeEducationMetrics } from '@/lib/resume-export';
@@ -18,6 +18,7 @@ import type { ResumeComparison, ResumeReview } from '@/lib/study';
 import { AiAssistantPanel } from './ai-assistant';
 import type { AssistantChatMessage, TailoredLatexResponse } from './ai-assistant';
 import { ScaledPaperPreview } from './scaled-paper-preview';
+import type { RequestReview } from '@/lib/resume-review';
 import type { Dispatch, SetStateAction } from 'react';
 
 type MatchSnapshot = {
@@ -246,6 +247,7 @@ export function ResumeLivePreview({
 }
 
 export function ResumePanel({
+  requestReview, saveVersion, versionRef,
   resume,
   resumeName,
   loading,
@@ -272,11 +274,10 @@ export function ResumePanel({
   onResumeEditedChange,
   assistantMessages,
   assistantBusy,
-  undoCount,
+  historyControls,
   ragEnabled,
   onToggleRag,
   onAssistantSend,
-  onAssistantUndo,
   onAssistantClear,
 }: {
   resume: string;
@@ -305,11 +306,13 @@ export function ResumePanel({
   onResumeEditedChange: (value: boolean) => void;
   assistantMessages: AssistantChatMessage[];
   assistantBusy: boolean;
-  undoCount: number;
+  historyControls: React.ReactNode;
+  requestReview: RequestReview;
+  saveVersion: () => void;
+  versionRef: React.RefObject<number>;
   ragEnabled: boolean;
   onToggleRag: () => void;
   onAssistantSend: (text: string) => void;
-  onAssistantUndo: () => void;
   onAssistantClear: () => void;
 }) {
   const resumeInput = useRef<HTMLInputElement>(null);
@@ -515,20 +518,43 @@ export function ResumePanel({
 
   async function regenerateLatex() {
     if (tailoring || !selectedKeywords.length || !effectiveResumeText.trim()) return;
-    if (!window.confirm('Only add skills you actually have. Confirm every item below before continuing.\n\n' + selectedKeywords.join(', '))) return;
+    const revision = versionRef.current;
+    const choices = selectedKeywords.flatMap(keyword => {
+      const group = planSkillPlacements(existingSkillCategories, [keyword])[0];
+      if (!group || group.skipped) return [];
+      const row = tailored?.resumeData?.sections.find(s => s.kind === 'skills')?.skills.find(r => r.category === group.category);
+      const before = row?.items ?? effectiveResumeText.split(/\r?\n/).map(line => line.replace(/^[•*-]\s*/, ''))
+        .find(line => line.toLowerCase().startsWith(group.category.toLowerCase() + ':'))?.split(':').slice(1).join(':').trim();
+      return [{keyword, label: group.category, before: before || 'Not listed', after: [before,group.items[0]].filter(Boolean).join(', ')}];
+    });
+    if (!choices.length) { setTailorError('Select a recognized skill to add.'); return; }
+    const accepted = await requestReview(choices, 'Confirm only skills you actually have. Each row previews one addition. Accepted skills will be combined in your CV.');
+    if (!accepted.length) return;
+    const confirmed = accepted.map(i => choices[i].keyword);
     setTailoring(true);
     setTailorError('');
-    const mode = texSource.trim() ? 'preserve' : 'template';
-    const source = mode === 'preserve' ? texSource : resume;
+    const mode = tailored?.mode ?? (texSource.trim() ? 'preserve' : 'template');
+    const source = mode === 'preserve' ? (tailored?.latex ?? texSource) : resume;
     const useUploadedPdf = mode === 'template' && Boolean(resumeName) && !resumeEdited;
-    try {
+    async function generate(): Promise<Omit<TailoredLatexResponse, 'afterPercent'>> {
+      if (tailored?.mode === 'template' && tailored.resumeData) {
+        const result = ensureSelectedKeywordsIncluded(tailored.resumeData, confirmed);
+        if (!result.addedKeywords.length) throw new Error('No new skills to add.');
+        return {
+          ...tailored, resumeData: result.resumeData, style,
+          latex: renderResumeLatex(result.resumeData, style),
+          addedKeywords: [...new Set([...(tailored.addedKeywords ?? []), ...result.addedKeywords])],
+          changesSummary: result.addedKeywords.map(skill => 'Added ' + skill),
+          warnings: [], diff: [], readDirectlyFromPdf: false,
+        };
+      }
       const response = await fetch('/api/resume/latex', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           source,
           mode,
-          selectedKeywords,
+          selectedKeywords: confirmed,
           skillsConfirmed: true,
           description,
           fontSize: style.fontSize === '11pt' ? '11pt' : '10pt',
@@ -540,7 +566,13 @@ export function ResumePanel({
         const result = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(result.error ?? 'Could not regenerate your CV.');
       }
-      const data = await response.json() as Omit<TailoredLatexResponse, 'afterPercent'>;
+      return response.json();
+    }
+    try {
+      const data = await generate();
+      if (revision !== versionRef.current) throw new Error('The CV changed during generation. Please review the current version and retry.');
+      saveVersion();
+      setSelectedKeywords(confirmed);
       if (data.readDirectlyFromPdf && data.style) {
         setStyle(data.style);
       }
@@ -548,7 +580,7 @@ export function ResumePanel({
       const afterMatch = description.trim() ? compareResume(plainAfter, description) : null;
       setTailored({ ...data, afterPercent: afterMatch?.percent ?? null });
       const suggested = description.trim().split(/\r?\n/)[0]?.replace(/^job\s*title\s*:\s*/i, '').trim().slice(0, 70);
-      setCvFileName(suggested ? `${suggested} - CV` : 'tailored-resume');
+      if (!tailored) setCvFileName(suggested ? `${suggested} - CV` : 'tailored-resume');
       setSavedHistory(false);
       setTexDirty(false);
       setTexRunNotice('');
@@ -687,6 +719,7 @@ export function ResumePanel({
     <section className="card cv-studio-card resume-studio matcher-studio-card" aria-labelledby="matcher-heading">
       <div className="cv-studio-topbar">
         <div className="cv-studio-inputs">
+          {texDirty ? 'Recompile before reviewing changes' : historyControls}
           <input
             type="file"
             accept="application/pdf,.pdf"
@@ -1133,7 +1166,7 @@ export function ResumePanel({
                         <button
                           type="button"
                           className="overleaf-recompile-btn matcher-regen-btn"
-                          disabled={tailoring || !selectedKeywords.length}
+                          disabled={texDirty || tailoring || !selectedKeywords.length}
                           onClick={() => void regenerateLatex()}
                         >
                           <FileCode2 size={14} />
@@ -1295,13 +1328,11 @@ export function ResumePanel({
               <AiAssistantPanel
                 icon={MessageSquare}
                 messages={assistantMessages}
-                busy={assistantBusy}
-                undoCount={undoCount}
+                busy={assistantBusy || texDirty}
                 hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
                 ragEnabled={ragEnabled}
                 onToggleRag={onToggleRag}
                 onSend={onAssistantSend}
-                onUndo={onAssistantUndo}
                 onClear={onAssistantClear}
               />
             </div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowUp, Database, FileText, History as HistoryIcon, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowUp, Database, FileText, History as HistoryIcon, Sparkles, Trash2 } from 'lucide-react';
 import type { DiffLine } from '@/lib/latex';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 
@@ -56,12 +56,10 @@ type PanelProps = {
   icon?: typeof Sparkles;
   messages: AssistantChatMessage[];
   busy: boolean;
-  undoCount: number;
   hasCv: boolean;
   ragEnabled: boolean;
   onToggleRag: () => void;
   onSend: (text: string) => void;
-  onUndo: () => void;
   onClear: () => void;
 };
 
@@ -69,12 +67,10 @@ export function AiAssistantPanel({
   icon: AssistantIcon = Sparkles,
   messages,
   busy,
-  undoCount,
   hasCv,
   ragEnabled,
   onToggleRag,
   onSend,
-  onUndo,
   onClear,
 }: PanelProps) {
   const [draft, setDraft] = useState('');
@@ -126,17 +122,6 @@ export function AiAssistantPanel({
           >
             <Database size={11} /> {ragEnabled ? 'Always use PDFs & history' : 'Use PDFs & history as needed'}
           </button>
-          {undoCount > 0 && (
-            <button
-              type="button"
-              className="assistant-icon-pill"
-              title="Undo last AI edit"
-              disabled={busy}
-              onClick={onUndo}
-            >
-              <RotateCcw size={12} /> {undoCount}
-            </button>
-          )}
           {messages.length > 0 && (
             <button
               type="button"
