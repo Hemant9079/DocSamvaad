@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
@@ -201,8 +201,12 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [renameDocValue, setRenameDocValue] = useState('');
   const [darkMode, setDarkMode] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
+  const [collapseSources, setCollapseSources] = useState(false);
+  const [showSources, setShowSources] = useState(false);
   const pdfInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const reviewDialog = useRef<HTMLDialogElement>(null);
+  const [proposal, setProposal] = useState<{ summary: string[]; content: string } | null>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -223,8 +227,13 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const cvDraftsHydrated = useRef(false);
 
   const current = sections[section];
-  const CurrentIcon = current.icon;
   const activeChat = section === 'resume' || section === 'editor' || section === 'history' ? null : chats[section];
+  useLayoutEffect(() => {
+    const input = composerRef.current;
+    if (!input || CSS.supports('field-sizing', 'content')) return;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, [activeChat?.question, subTab, showSources]);
   const chatMode = section === 'resume' || section === 'editor' || section === 'history' ? null : sections[section];
   const turnCount = activeChat?.turns.length ?? 0;
 
@@ -691,6 +700,27 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
       const willMutate = Boolean(data.updatedResume || data.updatedLatex || data.stylePatch || data.detectedStyle || data.cvFileName);
       if (willMutate) {
+        const dialog = reviewDialog.current;
+        if (!dialog) throw new Error('Unable to open the review dialog.');
+        const summary = [...(data.changes ?? [])];
+        if (data.cvFileName) summary.push('Rename to ' + data.cvFileName);
+        if (data.stylePatch || data.detectedStyle) summary.push('Update CV formatting');
+        if (data.saveToHistory) summary.push('Save to History');
+        if (data.download) summary.push('Export to ' + data.download);
+        const content = data.updatedLatex ?? (data.updatedResume ? structuredResumeToPlainText(data.updatedResume) : '');
+        setProposal({ summary, content });
+        dialog.returnValue = '';
+        const accepted = await new Promise<boolean>((resolve) => {
+          dialog.showModal();
+          dialog.addEventListener('close', () => resolve(dialog.returnValue === 'apply'), { once: true });
+        });
+        setProposal(null);
+        if (!accepted) {
+          setAssistantMessages((messages) => [...messages, {
+            id: crypto.randomUUID(), role: 'assistant', text: 'Changes discarded.',
+          }]);
+          return;
+        }
         setCvUndoStack((stack) => [...stack.slice(-9), { tailored, style: cvStyle, cvFileName }]);
       }
 
@@ -862,9 +892,9 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 key={key}
                 className={section === key ? 'nav-item selected' : 'nav-item'}
                 aria-current={section === key ? 'page' : undefined}
-                onClick={() => { setSection(key); setSubTab('chat'); }}
+                onClick={() => { setShowSources(false); setSection(key); setSubTab('chat'); }}
               >
-                <Icon size={19} /><span>{sections[key].label}</span><ChevronRight className="nav-arrow" size={15} />
+                <Icon size={19} /><span className="wide-label">{sections[key].label}</span><span className="short-label">{key === "resume" ? "Matcher" : key === "notes" ? "Notes" : sections[key].label}</span><ChevronRight className="nav-arrow" size={15} />
               </button>
             );
           })}
@@ -885,11 +915,29 @@ export function Workspace({ name, email }: { name: string; email: string }) {
             >
               {darkMode ? <Sun size={17} /> : <Moon size={17} />}
             </button>
-            <span title={name}>{name}</span>
+            <details className="account-menu">
+              <summary title={name}>{name} · Account</summary>
+              <div>
             <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
+              </div>
+            </details>
             <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={17} /></button>
           </div>
         </header>
+
+        <dialog ref={reviewDialog} className="card delete-dialog review-dialog" aria-labelledby="review-title">
+          <h2 id="review-title">Review proposed changes</h2>
+          {proposal && (
+            <>
+              <ul>{proposal.summary.map((item, index) => <li key={index}>{item}</li>)}</ul>
+              {proposal.content && <pre>{proposal.content}</pre>}
+            </>
+          )}
+          <form method="dialog" className="delete-actions">
+            <button className="sample" value="discard" autoFocus>Discard</button>
+            <button className="primary" value="apply">Apply changes</button>
+          </form>
+        </dialog>
 
         <dialog
           className="card delete-dialog"
@@ -914,21 +962,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
         <div className={section === 'history' ? 'main-content' : 'main-content editor-mode'}>
           {signOutError && <p className="error" role="alert">{signOutError}</p>}
-          {section === 'history' && (
-            <section className="hero" aria-labelledby="workspace-heading">
-              <div className="hero-copy">
-                <div className="hero-icon"><CurrentIcon size={22} /></div>
-                <h1 id="workspace-heading">{current.title}</h1>
-                <p>{current.description}</p>
-              </div>
-              <div className="hero-art" aria-hidden="true">
-                <div className="paper rear" />
-                <div className="paper front"><CurrentIcon size={37} strokeWidth={1.25} /><i /><i /><i /></div>
-                <Sparkles className="art-sparkle" size={31} strokeWidth={1.4} />
-              </div>
-            </section>
-          )}
-
           {!ready ? (
             <div className="card resume-card resume-body">
               {loadError ? (
@@ -943,6 +976,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           ) : section === 'history' ? (
             <HistoryPanel
               onOpenWorkspace={(_target, openStudy) => {
+                setShowSources(false);
                 setSection('notes');
                 setSubTab(openStudy ? 'study' : 'chat');
               }}
@@ -991,7 +1025,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       role="tab"
                       aria-selected={subTab === 'chat'}
                       className={subTab === 'chat' ? 'ov-mode active' : 'ov-mode'}
-                      onClick={() => setSubTab('chat')}
+                      onClick={() => { setShowSources(false); setSubTab('chat'); }}
                     >
                       <Quote size={13} /> Chat
                     </button>
@@ -1000,7 +1034,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       role="tab"
                       aria-selected={subTab === 'study'}
                       className={subTab === 'study' ? 'ov-mode active' : 'ov-mode'}
-                      onClick={() => setSubTab('study')}
+                      onClick={() => { setShowSources(false); setSubTab('study'); }}
                     >
                       <Layers size={13} /> Study {activeChat.decks.length > 0 && `(${activeChat.decks.length})`}
                     </button>
@@ -1033,7 +1067,9 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                 </div>
               </div>
 
-              <div className="notes-studio-split">
+              <button type="button" className="sample sources-toggle mobile-sources" aria-expanded={showSources} onClick={() => setShowSources(!showSources)}>{showSources ? "Back to workspace" : "Sources (" + activeChat.documents.length + ")"}</button>
+              <button type="button" className="sample sources-toggle desktop-sources" aria-expanded={!collapseSources} onClick={() => setCollapseSources(!collapseSources)}>{collapseSources ? "Show sources" : "Hide sources"}</button>
+              <div className={["notes-studio-split", showSources && "sources-open", collapseSources && "sources-collapsed"].filter(Boolean).join(" ")}>
                 <div className="notes-main-pane">
                   {subTab === 'study' ? (
                     <div className="notes-study-scroll">
@@ -1056,15 +1092,20 @@ export function Workspace({ name, email }: { name: string; email: string }) {
                       {!turnCount && (
                         <div className="welcome">
                           <div className="welcome-icon"><Sparkles size={24} /></div>
-                          <h3>What would you like to know?</h3>
-                          <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : chatMode.empty}</p>
-                          <div className="prompts">
+                          <h3>{activeChat.documents.length ? "What would you like to know?" : "Start with a PDF"}</h3>
+                          <p>{activeChat.documents.length ? 'Ask a question (Ctrl+K to focus) or try one of these prompts.' : 'Add a PDF up to 4 MB to ask your first question.'}</p>
+                          {!activeChat.documents.length ? (
+                            <div className="start-actions">
+                              <button className="primary" disabled={!!loading} onClick={() => pdfInput.current?.click()}>Upload PDF</button>
+                              <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>Try a sample document</button>
+                            </div>
+                          ) : <div className="prompts">
                             {chatMode.questions.map((question) => (
                               <button key={question} onClick={() => updateChat(section, (chat) => ({ ...chat, question }))}>
                                 {question}<ArrowRight size={15} />
                               </button>
                             ))}
-                          </div>
+                          </div>}
                         </div>
                       )}
                       {activeChat.turns.map(({ id, question, answer, streamingText, streamingCitations, rewrittenQuery }) => {

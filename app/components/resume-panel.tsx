@@ -315,6 +315,7 @@ export function ResumePanel({
   const texInput = useRef<HTMLInputElement>(null);
   const texAreaRef = useRef<HTMLTextAreaElement>(null);
   const texGutterRef = useRef<HTMLDivElement>(null);
+  const [previewOnly, setPreviewOnly] = useState(false);
   const [leftTab, setLeftTab] = useState<'inputs' | 'match' | 'code' | 'agent'>('inputs');
   const [match, setMatch] = useState<ResumeComparison | null>(null);
   const [history, setHistory] = useState<MatchSnapshot[]>([]);
@@ -755,7 +756,10 @@ export function ResumePanel({
         </div>
       </div>
 
-      <div className="overleaf-split">
+      <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
+        {previewOnly ? 'Back to matcher' : 'Preview'}
+      </button>
+      <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
         {/* LEFT PANE: Inputs / Match & Tailor / Code / Agent */}
         <div className="overleaf-left">
           <div className="overleaf-left-header">
@@ -871,7 +875,7 @@ export function ResumePanel({
               <div className="matcher-input-card">
                 <div className="matcher-input-head">
                   <label htmlFor="job">Job description</label>
-                  <small>{description.length ? `${description.length} chars` : 'Offline compare'}</small>
+                  <small>{description.length ? `${description.length} chars` : 'Paste the job posting'}</small>
                 </div>
                 <textarea
                   id="job"
@@ -1326,14 +1330,14 @@ export function ResumePanel({
             <div className="overleaf-empty-preview">
               <BriefcaseBusiness size={32} strokeWidth={1.3} />
               <h3>Tailored CV preview</h3>
-              <p>1. Import your PDF/.tex &amp; paste the job description<br />2. Click <strong>Compare</strong> &amp; select genuine missing skills<br />3. Click <strong>Regenerate CV</strong> or edit live with <strong>Agent</strong></p>
+              <p>{!effectiveResumeText.trim() ? 'Import a CV or paste your resume in Inputs.' : !description.trim() ? 'Resume ready. Paste the job description in Inputs.' : match ? 'Review your skills in Match, then regenerate your CV.' : 'Compare your resume with the job description to see matching skills.'}</p>
               <div className="ov-empty-actions">
                 {canCompare && (
-                  <button type="button" className="overleaf-recompile-btn" onClick={runCompare}>
+                  <button type="button" className="overleaf-recompile-btn" onClick={() => { setPreviewOnly(false); runCompare(); }}>
                     <ArrowRight size={13} /> Compare now
                   </button>
                 )}
-                <button type="button" className="ov-bar-btn" onClick={() => setLeftTab('agent')}>
+                <button type="button" className="ov-bar-btn" onClick={() => { setPreviewOnly(false); setLeftTab('agent'); }}>
                   <Sparkles size={13} /> Open Agent
                 </button>
               </div>

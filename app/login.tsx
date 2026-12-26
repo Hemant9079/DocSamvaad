@@ -9,6 +9,7 @@ const client = createAuthClient();
 
 export function Login({ configured }: { configured: boolean }) {
   const [registering, setRegistering] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -39,10 +40,12 @@ export function Login({ configured }: { configured: boolean }) {
       <h1 id="login-heading">{registering ? 'Create your account' : 'Sign in to your study desk'}</h1>
       <p>Your PDFs and conversations are saved to your account.</p>
       {configured ? <>
-        <form onSubmit={submit} className="login-form">
+        <form method="post" onSubmit={submit} className="login-form">
           {registering && <label>Name<input name="name" autoComplete="name" required maxLength={100} /></label>}
           <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
-          <label>Password<input name="password" type="password" autoComplete={registering ? 'new-password' : 'current-password'} required minLength={8} maxLength={128} /></label>
+          <label>Password<input name="password" type={showPassword ? "text" : "password"} autoComplete={registering ? 'new-password' : 'current-password'} required minLength={8} maxLength={128} /></label>
+          <button type="button" className="link-button" aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide password" : "Show password"}</button>
+          {registering && <small>Use 8–128 characters.</small>}
           {error && <p role="alert" className="error">{error}</p>}
           <button className="primary" disabled={busy}>{busy ? 'Please wait...' : registering ? 'Create account' : 'Sign in'} <ArrowRight size={17} /></button>
         </form>

@@ -47,6 +47,7 @@ export function StudyPanel({
   const [activeDeckId, setActiveDeckId] = useState<string | null>(decks[0]?.id ?? null);
   const [creating, setCreating] = useState<StudyDeckKind | null>(null);
   const [error, setError] = useState('');
+  const [showSets, setShowSets] = useState(false);
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [progress, setProgress] = useState<ProgressMap>({});
@@ -92,6 +93,7 @@ export function StudyPanel({
       }
       const deck = await response.json() as StudyDeck;
       onDeckCreated(deck);
+      setShowSets(false);
       setActiveDeckId(deck.id);
       setCardIndex(0);
       setFlipped(false);
@@ -184,7 +186,9 @@ export function StudyPanel({
           <p>Create citation-backed flashcards or multiple-choice quizzes straight from your documents. Review progress is saved locally in your browser.</p>
         </div>
       ) : (
-        <div className="study-layout">
+        <>
+        <button type="button" className="sample sets-toggle" onClick={() => setShowSets(!showSets)}>{showSets ? "Back to study" : "Saved sets (" + decks.length + ")"}</button>
+        <div className={showSets ? "study-layout showing-sets" : "study-layout"}>
           <div className="deck-list" role="tablist" aria-label="Saved study sets">
             <div className="deck-list-title">Saved sets ({decks.length})</div>
             {decks.map((deck) => (
@@ -203,7 +207,7 @@ export function StudyPanel({
                   {deck.kind === 'flashcards' ? <Layers size={15} /> : <ListChecks size={15} />}
                   <span>
                     <strong>{deck.title}</strong>
-                    <small>{deck.items.length} {deck.kind === 'flashcards' ? 'cards' : 'questions'}</small>
+                    <small>{new Date(deck.createdAt).toLocaleDateString()} · {deck.items.length} {deck.kind === 'flashcards' ? 'cards' : 'questions'}</small>
                   </span>
                 </button>
                 <button
@@ -288,7 +292,7 @@ export function StudyPanel({
                 <div className="study-meta">
                   <span>{answeredCount}/{questions.length} answered</span>
                   {answeredCount > 0 && (
-                    <button type="button" className="link-button" onClick={() => setQuizAnswers({})}>
+                    <button type="button" className="link-button" onClick={() => { setCardIndex(0); setQuizAnswers({}); }}>
                       <RotateCcw size={13} /> Retake quiz
                     </button>
                   )}
@@ -299,6 +303,7 @@ export function StudyPanel({
                   </div>
                 )}
                 {questions.map((item, qIdx) => {
+                  if (qIdx !== cardIndex) return null;
                   const chosen = quizAnswers[qIdx];
                   const isAnswered = chosen !== undefined;
                   return (
@@ -335,10 +340,16 @@ export function StudyPanel({
                     </div>
                   );
                 })}
+                <div className="quiz-navigation">
+                  <button className="sample" disabled={cardIndex === 0} onClick={() => setCardIndex(cardIndex - 1)}>Previous</button>
+                  <span>{cardIndex + 1} / {questions.length}</span>
+                  <button className="primary" disabled={cardIndex >= questions.length - 1} onClick={() => setCardIndex(cardIndex + 1)}>Next</button>
+                </div>
               </div>
             );
           })()}
         </div>
+        </>
       )}
     </div>
   );
