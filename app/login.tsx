@@ -40,7 +40,7 @@ export function Login({ configured }: { configured: boolean }) {
       <h1 id="login-heading">{registering ? 'Create your account' : 'Sign in to your study desk'}</h1>
       <p>Your PDFs and conversations are saved to your account.</p>
       {configured ? <>
-        <form onSubmit={submit} className="login-form">
+        <form method="post" onSubmit={submit} className="login-form">
           {registering && <label>Name<input name="name" autoComplete="name" required maxLength={100} /></label>}
           <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
           <label>Password<input name="password" type={showPassword ? "text" : "password"} autoComplete={registering ? 'new-password' : 'current-password'} required minLength={8} maxLength={128} /></label>
