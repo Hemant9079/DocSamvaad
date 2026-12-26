@@ -40,6 +40,7 @@ try {
   await migration.runMigrations();
   const schema = await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8');
   await pool.query(schema);
+  await pool.query(await readFile(new URL('../db/resume-feedback.sql', import.meta.url), 'utf8'));
   console.log('DocSamvaad database is ready.');
 } finally {
   await pool.end();

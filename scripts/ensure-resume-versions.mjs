@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { readFile } from 'node:fs/promises';
 
 // Run only on production deployments. Preview builds must never migrate production.
 if (process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production') {
@@ -19,8 +20,9 @@ if (process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'production') {
     }
     await db.query('SELECT user_id, snapshots[1] FROM public.resume_versions LIMIT 0');
     console.log('Resume version table verified.');
+    await db.query(await readFile(new URL('../db/resume-feedback.sql', import.meta.url), 'utf8'));
   } catch (error) {
-    throw new Error('Resume version migration failed: ' + (error.code || 'database unavailable'));
+    throw new Error('Resume migration failed: ' + (error.code || 'database unavailable'));
   } finally {
     await db.end();
   }

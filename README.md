@@ -34,6 +34,14 @@ PostgreSQL saves the original notes PDFs, page-level excerpts, 768-dimensional e
 
 DocSamvaad sends document chunks and questions to Gemini for embedding. If answer generation is configured, it also sends the question and retrieved excerpts to Gemini. PDF uploads support up to 4 MB, 250 pages, and 200,000 extracted characters. Image-only pages can be indexed when the OCR service is configured.
 
+## Resume feedback
+
+Feedback is optional and sent only on submission. The account ID and random result ID identify one rating per result. A revision replaces that rating. Account deletion removes feedback. The feedback endpoint accepts only predefined choices and context categories. It stores no resume, job description, prompt or free text.
+
+Database setup and the Vercel production build apply `db/resume-feedback.sql`. Operators can run `db/resume-feedback-report.sql` privately for weekly counts grouped by category and reason. Match bands are below 40%, 40–74%, and 75% or above. Unscored comparisons and AI reviews have separate categories. Weeks reflect the last submission time in UTC.
+
+Use frequent issues to prioritize anonymized regression cases. Voluntary feedback does not measure overall accuracy or automatically train a model.
+
 ## CV versions
 
 Apply the `resume_versions` table definition in `db/schema.sql` to the target PostgreSQL database before deploying the version API. New installations get the table through `npm run db:setup`.
