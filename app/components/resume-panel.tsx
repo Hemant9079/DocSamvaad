@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine, ArrowRight, Bookmark, BriefcaseBusiness, Check, Clock, Copy,
-  Download, ExternalLink, FileCode2, FileText, Lock, Palette, Play, Plus, RotateCcw, Sparkles, Trash2, X,
+  Download, ExternalLink, FileCode2, FileText, Lock, Palette, Play, Plus, RotateCcw, MessageSquare, Trash2, X,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
 import type { DiffLine } from '@/lib/latex';
@@ -450,6 +450,7 @@ export function ResumePanel({
 
   function runCompare() {
     if (!canCompare) return;
+    setPreviewOnly(false);
     const result = compareResume(effectiveResumeText, description);
     setMatch(result);
     setReview(null);
@@ -476,6 +477,8 @@ export function ResumePanel({
 
   async function runAiReview() {
     if (reviewing || !canCompare) return;
+    setPreviewOnly(false);
+    if (!match) setMatch(compareResume(effectiveResumeText, description));
     setReviewing(true);
     setReviewError('');
     setLeftTab('match');
@@ -678,7 +681,7 @@ export function ResumePanel({
 
   return (
     <section className="card cv-studio-card matcher-studio-card" aria-labelledby="matcher-heading">
-      <div className="cv-studio-topbar studio-dark-bar">
+      <div className="cv-studio-topbar">
         <div className="cv-studio-inputs">
           <input
             type="file"
@@ -725,7 +728,7 @@ export function ResumePanel({
             <input
               id="cv-file-name"
               type="text"
-              className="studio-name-input dark"
+              className="studio-name-input"
               aria-label="CV file name"
               title={cvFileName || 'CV file name'}
               maxLength={140}
@@ -751,7 +754,7 @@ export function ResumePanel({
             disabled={!canCompare || loading || reviewing}
             onClick={() => void runAiReview()}
           >
-            <Sparkles size={13} /> {reviewing ? 'Reviewing…' : 'AI review'}
+            <FileText size={13} /> {reviewing ? 'Reviewing…' : 'AI review'}
           </button>
         </div>
       </div>
@@ -784,7 +787,7 @@ export function ResumePanel({
                 className={leftTab === 'match' ? 'ov-mode active' : 'ov-mode'}
                 onClick={() => setLeftTab('match')}
               >
-                Match{match?.missing.length ? ` (${match.missing.length})` : ''}
+                Match
               </button>
               {tailored && (
                 <button
@@ -804,7 +807,7 @@ export function ResumePanel({
                 className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
                 onClick={() => setLeftTab('agent')}
               >
-                <Sparkles size={12} /> Agent
+                <MessageSquare size={14} /> Assistant
               </button>
             </div>
           </div>
@@ -892,11 +895,11 @@ export function ResumePanel({
               </div>
 
               <p className="matcher-hint">
-                Offline comparison runs 100% in your browser. Click <strong>Compare</strong> to detect missing skills, then tailor and export matching PDF, DOCX, or LaTeX.
+                Compare checks skills in your browser. AI review sends your resume and job description to Gemini for detailed feedback.
               </p>
             </div>
           ) : leftTab === 'match' ? (
-            <div className="matcher-left-scroll">
+            <div key="results" className="matcher-left-scroll">
               {reviewError && <p role="alert" className="error">{reviewError}</p>}
               {tailorError && <p role="alert" className="error">{tailorError}</p>}
 
@@ -920,39 +923,54 @@ export function ResumePanel({
 
               {match && (
                 <div className="match matcher-match-box" aria-live="polite">
-                  <div className="match-header">
-                    <h3>{match.percent === null ? 'Add more detail to the job description' : `${match.percent}% weighted skill overlap`}</h3>
-                    {match.percent !== null && (
-                      <div className="progress-track" role="progressbar" aria-valuenow={match.percent} aria-valuemin={0} aria-valuemax={100}>
-                        <div className="progress-fill" style={{ width: `${match.percent}%` }} />
-                      </div>
-                    )}
-                  </div>
-                  {match.percent !== null && (
+                  {match.percent === null ? (
+                    <p>Add specific skills to the job description to calculate a score.</p>
+                  ) : (
                     <>
-                      <div className="matcher-tag-block">
-                        <h4>Matched ({match.matched.length})</h4>
+                      <div className="match-header">
+                        <h3>Match score <strong>{match.percent}%</strong></h3>
+                        <div className="progress-track" role="progressbar" aria-label="Weighted skill match" aria-valuenow={match.percent} aria-valuemin={0} aria-valuemax={100}>
+                          <div className="progress-fill" style={{ width: `${match.percent}%` }} />
+                        </div>
+                        <p>Required skills count twice as much as preferred skills.</p>
+                      </div>
+                      <section className="matcher-tag-block">
+                        <h4>Matched skills ({match.matched.length})</h4>
                         <div className="tags">
-                          {match.matched.length ? match.matched.map((term) => <span key={term}>{term}</span>) : 'No matching terms found.'}
+                          {match.matched.length ? match.matched.map(term => <span key={term}>{term}</span>) : 'No matching terms found.'}
                         </div>
-                      </div>
-                      <div className="matcher-tag-block">
-                        <h4>Missing ({match.requiredMissing.length} core, {match.preferredMissing.length} preferred)</h4>
-                        <div className="tags missing">
-                          {match.requiredMissing.map((term) => <span key={`req-${term}`}>{term}</span>)}
-                          {match.preferredMissing.map((term) => <span key={`pref-${term}`} className="preferred">{term}</span>)}
-                          {!match.missing.length && 'All selected terms are present.'}
-                        </div>
-                      </div>
-                      {(match.phrasesMatched.length > 0 || match.phrasesMissing.length > 0) && (
-                        <div className="matcher-tag-block">
-                          <h4>Multi-word skills</h4>
-                          <div className="tags">
-                            {match.phrasesMatched.map((phrase) => <span key={`pm-${phrase}`}>{phrase}</span>)}
-                            {match.phrasesMissing.map((phrase) => <span key={`px-${phrase}`} className="phrase-missing">{phrase}</span>)}
+                      </section>
+                      <section className="matcher-tag-block">
+                        <h4>Missing skills ({match.missing.length})</h4>
+                        {match.requiredMissing.length > 0 && (
+                          <div className="tags missing">
+                            <strong>Required</strong>
+                            {match.requiredMissing.map(term => <span key={term}>{term}</span>)}
                           </div>
-                        </div>
-                      )}
+                        )}
+                        {match.preferredMissing.length > 0 && (
+                          <div className="tags preferred">
+                            <strong>Preferred</strong>
+                            {match.preferredMissing.map(term => <span key={term}>{term}</span>)}
+                          </div>
+                        )}
+                        {!match.missing.length && <p>All detected skills are present.</p>}
+                      </section>
+                      <section className="matcher-edits">
+                        <h4>Suggested edits</h4>
+                        <ul>
+                          {match.requiredMissing.length > 0 && (
+                            <li>If you have experience with <strong>{match.requiredMissing.slice(0, 3).join(', ')}</strong>, describe where you used it in a project or role.</li>
+                          )}
+                          {match.matched.length > 0 && (
+                            <li>Show the impact of your work with <strong>{match.matched[0]}</strong>. Include a result you can verify, such as time saved or users served.</li>
+                          )}
+                          {match.preferredMissing.length > 0 && (
+                            <li>Check whether your skills section covers <strong>{match.preferredMissing.slice(0, 3).join(', ')}</strong>. Include only tools you have used.</li>
+                          )}
+                        </ul>
+                        <button type="button" className="link-button" onClick={() => setLeftTab('inputs')}>Edit resume <ArrowRight size={14} /></button>
+                      </section>
 
                       <div className="latex-tailor">
                         <h4><FileCode2 size={14} /> Tailor &amp; regenerate CV</h4>
@@ -1128,7 +1146,7 @@ export function ResumePanel({
 
               {review && (
                 <div className="ai-review" aria-live="polite">
-                  <div className="answer-heading"><Sparkles size={15} /> Gemini Resume Review</div>
+                  <div className="answer-heading"><FileText size={15} /> Gemini Resume Review</div>
                   <p className="review-summary">{review.summary}</p>
                   {review.strengths.length > 0 && (
                     <div className="review-block">
@@ -1256,6 +1274,7 @@ export function ResumePanel({
           ) : (
             <div className="overleaf-agent-wrap">
               <AiAssistantPanel
+                icon={MessageSquare}
                 messages={assistantMessages}
                 busy={assistantBusy}
                 undoCount={undoCount}
@@ -1324,21 +1343,19 @@ export function ResumePanel({
               )}
             </>
           ) : (
-            <span className="ov-bar-title">Live preview</span>
+            <span className="ov-bar-title">{effectiveResumeText.trim() ? "Resume text" : "Resume preview"}</span>
           )}
-          emptyNode={(
+          emptyNode={effectiveResumeText.trim() ? (
+            <article className="matcher-original">{effectiveResumeText}</article>
+          ) : (
             <div className="overleaf-empty-preview">
-              <BriefcaseBusiness size={32} strokeWidth={1.3} />
-              <h3>Tailored CV preview</h3>
-              <p>{!effectiveResumeText.trim() ? 'Import a CV or paste your resume in Inputs.' : !description.trim() ? 'Resume ready. Paste the job description in Inputs.' : match ? 'Review your skills in Match, then regenerate your CV.' : 'Compare your resume with the job description to see matching skills.'}</p>
+              <FileText size={32} strokeWidth={1.4} />
+              <h3>Review your resume</h3>
+              <p>Import a PDF or LaTeX file, or paste your resume in Inputs to see its text here.</p>
               <div className="ov-empty-actions">
-                {canCompare && (
-                  <button type="button" className="overleaf-recompile-btn" onClick={() => { setPreviewOnly(false); runCompare(); }}>
-                    <ArrowRight size={13} /> Compare now
-                  </button>
-                )}
+                <button type="button" className="overleaf-recompile-btn" disabled={loading} onClick={() => resumeInput.current?.click()}>Import PDF</button>
                 <button type="button" className="ov-bar-btn" onClick={() => { setPreviewOnly(false); setLeftTab('agent'); }}>
-                  <Sparkles size={13} /> Open Agent
+                  <MessageSquare size={14} /> Open assistant
                 </button>
               </div>
             </div>
