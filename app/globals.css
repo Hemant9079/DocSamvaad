@@ -810,7 +810,16 @@ small { color: var(--muted); font-size: 11px; }
 .login-card footer button { color: var(--primary); background: transparent; border: 0; padding: 6px 0; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 970px) {
   .login-page { padding: 144px 24px 34px; }
-  .login-scholar { height: 270px; right: auto; left: 50%; bottom: 100%; transform: translate(-42%, 52%); clip-path: inset(0 32% 52% 0); mask-image: none; }
+  .login-scholar {
+    height: 156px;
+    right: auto;
+    left: 50%;
+    bottom: 100%;
+    transform: translate(-50%, 15%);
+    clip-path: inset(0 0 15%);
+    background-image: url('/scholar-portrait.webp');
+    mask-image: none;
+  }
 }
 @media (max-width: 540px) {
   .login-page { --gutter: 23px; padding: 144px 17px 34px 21px; }
@@ -820,6 +829,35 @@ small { color: var(--muted); font-size: 11px; }
   .login-card .brand { font-size: 17px; }
   .login-card h1 { margin-top: 20px; }
   .login-card .login-form { gap: 14px; margin-top: 20px; }
+}
+/* Use the available height after browser chrome, keeping form controls full size. */
+@media (min-width: 971px) and (max-height: 850px) {
+  .login-page { padding-block: 16px min(13dvh, 84px); }
+  .login-scholar { height: 120%; bottom: -17%; }
+}
+@media (max-height: 790px), (max-width: 970px) and (max-height: 860px) {
+  .login-card { padding-block: 16px; }
+  .login-card h1 { margin-top: 10px; }
+  .login-tools { margin-top: 10px; gap: 4px; }
+  .login-card .login-form { margin-top: 14px; gap: 12px; }
+  .login-card .login-form small { margin-top: -7px; }
+  .login-card footer { margin-top: 8px; }
+}
+@media (max-width: 970px) and (max-height: 790px) {
+  .login-page { --portrait-height: clamp(76px, 18dvh, 132px); padding-block: calc(var(--portrait-height) * .85 + 8px) 18px; }
+  .login-scholar { height: var(--portrait-height); }
+}
+@media (max-height: 690px), (max-width: 970px) and (max-height: 760px), (max-width: 370px) {
+  .login-card:has(input[name="name"]) .login-tools { display: none; }
+}
+@media (max-height: 595px), (max-width: 970px) and (max-height: 630px), (max-width: 370px) and (max-height: 690px) {
+  .login-tools { display: none; }
+  .login-card h1 { font-size: 24px; }
+  .login-card .login-form { gap: 10px; }
+  .login-page { --portrait-height: 76px; }
+}
+@media (max-width: 370px) and (max-height: 600px) {
+  .login-card { padding-block: 8px; }
 }
 .login-form { display: grid; gap: 12px; margin-top: 20px; }
 .login-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
