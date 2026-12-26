@@ -21,6 +21,11 @@ function createAuth() {
       }),
     },
     emailAndPassword: { enabled: true },
+    session: {
+      expiresIn: 60 * 60 * 4, // 4 hours instead of Better Auth's 7-day default
+      updateAge: 60 * 30,
+      disableSessionRefresh: true,
+    },
     rateLimit: { enabled: true, storage: 'database' },
   });
 }

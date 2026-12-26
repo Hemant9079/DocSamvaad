@@ -1610,3 +1610,5 @@ main:has(.history-card) { background: #edf1f5; }
   .editor-studio-card .overleaf-textarea { font-size: 16px; }
   .cv-starters > div { gap: 5px; }
 }
+.login-form label.remember-row { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--muted); cursor: pointer; user-select: none; }
+.login-form label.remember-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); cursor: pointer; }
