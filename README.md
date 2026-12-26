@@ -34,6 +34,14 @@ PostgreSQL saves the original notes PDFs, page-level excerpts, 768-dimensional e
 
 DocSamvaad sends document chunks and questions to Gemini for embedding. If answer generation is configured, it also sends the question and retrieved excerpts to Gemini. PDF uploads support up to 4 MB, 250 pages, and 200,000 extracted characters. Image-only pages can be indexed when the OCR service is configured.
 
+## CV versions
+
+Apply the `resume_versions` table definition in `db/schema.sql` to the target PostgreSQL database before deploying the version API. New installations get the table through `npm run db:setup`.
+
+The CV Editor and Resume Matcher share the latest 20 versions per account. Wait for **Saved** before refreshing. Open **Versions** to compare copies and restore the selected one. Manual source edits enter history after recompilation. Only CV content, style and filename are versioned. Uploaded PDFs and job descriptions are separate. Removing an upload does not erase versions. Account deletion removes the version history.
+
+With the local development server on port 3000 and a local test database, run `node --test tests/resume-versions.local.mjs` to exercise retention and account isolation with temporary users.
+
 Run `npm run typecheck`, `npm test`, or `npm run build` to check the app. If upgrading from an older schema, rerun `npm run db:setup` to add the GIN/HNSW indexes, `content_hash`, `study_deck`, and `api_rate_limit` tables safely.
 
 
