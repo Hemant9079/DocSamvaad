@@ -129,7 +129,7 @@ export async function extractPdfMetrics(pdfBytes: Buffer): Promise<ExtractedPdfM
       const ayTop = vp.height - annot.rect[3];
       const ayBot = vp.height - annot.rect[1];
       const overlapping = textBoxes.filter(
-        (b) => b.x1 > ax0 - 2 && b.x0 < ax1 + 2 && b.y1 > ayTop - 2 && b.y0 < ayBot + 2,
+        (b) => b.x1 > ax0 && b.x0 < ax1 && (b.y0 + b.y1) / 2 >= ayTop && (b.y0 + b.y1) / 2 <= ayBot,
       );
       const label = overlapping.map((b) => b.text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
       const key = `${label}|${annot.url}`;

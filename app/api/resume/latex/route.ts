@@ -35,6 +35,7 @@ export function POST(request: NextRequest) {
       source?: unknown;
       mode?: unknown;
       selectedKeywords?: unknown;
+      skillsConfirmed?: unknown;
       description?: unknown;
       fontSize?: unknown;
       style?: Partial<ResumeStyle> | null;
@@ -58,7 +59,7 @@ export function POST(request: NextRequest) {
     if (payload?.mode === 'structured') {
       try {
         const plain = source.includes('\\begin{document}') ? latexToPlainText(source) : source;
-        const { resumeData, detectedStyle, changesSummary } = await extractStructuredResume(plain, [], description, pdfBytes, metrics?.links ?? []);
+        const { resumeData, detectedStyle, changesSummary } = await extractStructuredResume(plain, pdfBytes, metrics?.links ?? []);
         const resolvedStyle = normalizeResumeStyle(metrics?.style ?? detectedStyle ?? style);
         const latex = renderResumeLatex(resumeData, resolvedStyle);
         return Response.json({
@@ -86,6 +87,7 @@ export function POST(request: NextRequest) {
       )].slice(0, 25)
       : [];
 
+    if (payload?.skillsConfirmed !== true) throw new RequestError('Confirm that you have the selected skills before adding them.', 400);
     if (!keywords.length) {
       throw new RequestError('Select at least one missing skill or keyword you actually know.', 400);
     }

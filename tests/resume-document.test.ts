@@ -167,8 +167,8 @@ describe('buildResumePdfBytes', () => {
     assert.ok(text.includes('SKILLS'));
     assert.ok(text.includes('(\\225)')); // WinAnsi bullet octal escape (no UTF-8 mojibake)
     assert.ok(!text.includes('\xC2\x95'));
-    assert.ok(text.includes('0.28 0.23 0.57 rg')); // #483A92 accent color
-    assert.ok(text.includes('0.18 0.19 0.57 rg')); // #2E3092 link color
+    assert.ok(text.includes('0.28235 0.22745 0.57255 rg')); // #483A92 accent color
+    assert.ok(text.includes('0.18039 0.18824 0.57255 rg')); // #2E3092 link color
   });
 });
 

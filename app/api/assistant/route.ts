@@ -59,7 +59,8 @@ export function POST(request: NextRequest) {
       throw new RequestError('Submit valid JSON to the assistant.', 400);
     }
 
-    const instruction = typeof payload?.instruction === 'string' ? payload.instruction.trim().slice(0, 2_500) : '';
+    const instruction = typeof payload?.instruction === 'string' ? payload.instruction.trim() : '';
+    if (instruction.length > 2_500) throw new RequestError('Please shorten the request so no instructions are cut off.', 400);
     if (!instruction) throw new RequestError('Type what you want the assistant to do.', 400);
 
     const activeSection = typeof payload?.activeSection === 'string' ? payload.activeSection.slice(0, 30) : 'resume';
@@ -75,9 +76,10 @@ export function POST(request: NextRequest) {
       : [];
 
     const resumeData = payload?.resumeData ? validateStructuredResume(payload.resumeData) : null;
-    const latexSource = typeof payload?.latexSource === 'string' ? payload.latexSource.slice(0, 80_000) : '';
+    if (payload?.resumeData && !resumeData) throw new RequestError('Cannot safely edit this resume structure. Check the original first.', 400);
+    const latexSource = typeof payload?.latexSource === 'string' ? payload.latexSource : '';
     const latexMode = payload?.latexMode === 'preserve' ? 'preserve' : payload?.latexMode === 'template' ? 'template' : null;
-    const plainResume = typeof payload?.plainResume === 'string' ? payload.plainResume.slice(0, 30_000) : '';
+    const plainResume = typeof payload?.plainResume === 'string' ? payload.plainResume : '';
     const jobDescription = typeof payload?.jobDescription === 'string' ? payload.jobDescription.slice(0, 8_000) : '';
     const cvFileName = typeof payload?.cvFileName === 'string' ? payload.cvFileName.trim().slice(0, 140) : 'tailored-resume';
     const style = normalizeResumeStyle(payload?.style);
