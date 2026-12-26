@@ -69,6 +69,11 @@ CREATE TABLE IF NOT EXISTS study_deck (
 
 CREATE INDEX IF NOT EXISTS study_deck_owner ON study_deck (user_id, workspace, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS resume_versions (
+  user_id text PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+  snapshots jsonb[] NOT NULL DEFAULT '{}'
+);
+
 CREATE TABLE IF NOT EXISTS resume_upload (
   user_id text PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
   name text NOT NULL,

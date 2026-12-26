@@ -11,6 +11,7 @@ import {
 import { checkpoint, planReview, stepVersion } from '@/lib/resume-review';
 import type { Versions } from '@/lib/resume-review';
 import { useChangeReview } from './components/change-review';
+import { useCvVersions } from './components/cv-versions';
 import { buildLineDiff, latexToPlainText } from '@/lib/latex';
 import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
@@ -620,7 +621,25 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     }
   }
 
-  function saveVersion() {
+  const archive = useCvVersions({tailored,style:cvStyle,cvFileName}, cv => {
+    saveVersion();
+    const text = cv.data ? structuredResumeToPlainText(cv.data) : latexToPlainText(cv.latex);
+    setTailored({
+      mode:cv.data?'template':'preserve', resumeData:cv.data ?? undefined,
+      latex:cv.latex, style:cv.style, preambleLocked:!cv.data,
+      changesSummary:['Restored a saved CV'], warnings:[], diff:[],
+      afterPercent:description.trim()?compareResume(text,description).percent:null,
+    });
+    setCvStyle(cv.style);
+    setCvFileName(cv.name);
+    setSavedHistory(false);
+  },assistantBusy);
+
+  function saveVersion(original?:StructuredResume) {
+    if (!tailored && (original || texSource.trim())) {
+      archive.store({name:cvFileName,style:cvStyle,data:original,
+        latex:original?renderResumeLatex(original,cvStyle):texSource});
+    }
     setVersions(v => checkpoint(v, {tailored, style:cvStyle, cvFileName}));
   }
 
@@ -633,17 +652,18 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     setCvStyle(step.target.style);
     setCvFileName(step.target.cvFileName);
     setSavedHistory(false);
+    setSavedHistory(false);
     setAssistantMessages(msgs => [...msgs, {
       id: crypto.randomUUID(), role:'assistant', text: direction === 'undo' ? 'Undid the last CV change.' : 'Restored the CV change.',
     }]);
   }
 
-  const historyControls = (versions.past.length || versions.future.length) ? (
+  const historyControls = <>{archive.button}{(versions.past.length || versions.future.length) ? (
     <div className="cv-version-controls" role="group" aria-label="Reviewed CV changes">
       <button className="assistant-icon-pill" type="button" disabled={!versions.past.length || assistantBusy} onClick={() => moveVersion('undo')}><Undo2 size={14}/> Undo</button>
       <button className="assistant-icon-pill" type="button" disabled={!versions.future.length || assistantBusy} onClick={() => moveVersion('redo')}><Redo2 size={14}/> Redo</button>
     </div>
-  ) : null;
+  ) : null}</>;
 
   function invalidateRedo() {
     setVersions(v => v.future.length ? {...v, future:[]} : v);
@@ -729,7 +749,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         data.cvFileName = selected.cvFileName;
         data.changes = accepted.map(i => plan.changes[i].label);
         data.reply = 'Applied ' + accepted.length + ' of ' + plan.changes.length + ' changes.';
-        saveVersion();
+        saveVersion(data.originalResume);
         setSavedHistory(false);
       }
 
@@ -924,6 +944,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
 
       <main>
         {dialog}
+        {archive.dialog}
 
         <dialog
           className="card delete-dialog"
