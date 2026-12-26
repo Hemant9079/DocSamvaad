@@ -115,6 +115,10 @@ export type ResumeReview = {
 };
 
 export type ResumeComparison = {
+  partial: string[];
+  breakdown: SkillScore[];
+  earned: number;
+  possible: number;
   matched: string[];
   missing: string[];
   requiredMatched: string[];
@@ -223,33 +227,19 @@ export function chunksFrom(pages: string[]) {
   });
 }
 
-const STOP_WORDS = new Set(
-  ('about above across after again against all also am an and any are as at be because been before being below between both but by can could did do does doing down during each few for from further had has have having he her here hers him his how if in into is it its itself just like may me more most must my nice no nor not now of off on once only or other our ours out over own per plus preferred required requirement requirements responsibility responsibilities role same shall should so some such than that the their theirs them then there these they this those through to too under until up us very was we were what when where which while who whom why will with within without work working would year years you your yours experience skill skills team strong ability knowledge familiar familiarity good understanding using used build building develop developing job title basics basic qualification qualifications proficiency proficient side manager managers implement implementation application applications modern bonus etc candidate candidates looking seeking join help ensure ensuring including related equivalent degree bachelor master hands end day days teams well high level position company remote hybrid onsite location city state country software developer developers engineer engineering development closely lifecycle scalable server optimize optimizing technology technologies interface interfaces designing logic framework frameworks performance').split(' '),
-);
-
-const ALIAS_GROUPS: string[][] = [
-  ['js', 'javascript', 'ecmascript'],
-  ['ts', 'typescript'],
-  ['py', 'python'],
-  ['postgres', 'postgresql', 'psql'],
-  ['k8s', 'kubernetes'],
-  ['node', 'nodejs', 'node.js'],
-  ['next', 'nextjs', 'next.js'],
-  ['react', 'reactjs', 'react.js'],
-  ['vue', 'vuejs', 'vue.js'],
-  ['mongo', 'mongodb'],
-  ['aws', 'amazon web services'],
-  ['gcp', 'google cloud', 'google cloud platform'],
-  ['ml', 'machine learning'],
-  ['dl', 'deep learning'],
-  ['ai', 'artificial intelligence'],
-  ['nlp', 'natural language processing'],
-  ['ci cd', 'cicd', 'ci/cd', 'continuous integration'],
-  ['rest', 'restful', 'rest api', 'restful api'],
-  ['oop', 'object oriented', 'object-oriented'],
-  ['dsa', 'data structures', 'algorithms'],
-  ['dbms', 'database management'],
-  ['os', 'operating systems', 'operating system'],
+const ALIAS_GROUPS = [
+  ['javascript','js','ecmascript'], ['typescript','ts'], ['python','py'], ['postgresql','postgres','psql'],
+  ['kubernetes','k8s'], ['node.js','nodejs','node js'], ['next.js','nextjs','next js'], ['react','reactjs','react.js','react js'],
+  ['vue','vuejs','vue.js'], ['mongodb','mongo'], ['aws','amazon web services'], ['gcp','google cloud','google cloud platform'],
+  ['azure','microsoft azure'], ['machine learning','ml'], ['deep learning','dl'], ['artificial intelligence','ai'],
+  ['natural language processing','nlp'], ['ci cd','cicd','continuous integration and continuous deployment'],
+  ['rest api','restful api','restful apis','rest apis'], ['object oriented','oop'], ['database management','dbms'],
+  ['operating systems','operating system'], ['microservices','micro services'], ['large language models','llm','llms'],
+  ['infrastructure as code','iac'], ['root cause analysis','rca'], ['distributed systems','distributed architectures'],
+  ['full stack','fullstack'], ['front end','frontend'], ['back end','backend'], ['golang','go language'],
+  ['tailwind css','tailwind','tailwindcss'], ['unit testing','unit tests'], ['integration testing','integration tests'],
+  ['automated testing','test automation'], ['express.js','express'], ['devops','dev ops'],
+  ['sql','sql queries'], ['agile','agile methodology'], ['github','git hub'],
 ];
 
 const KNOWN_PHRASES = [
@@ -266,165 +256,118 @@ const KNOWN_PHRASES = [
   'vector database', 'semantic search', 'information retrieval', 'large language models',
 ];
 
-const ALIAS_MAP = new Map<string, string>();
-for (const group of ALIAS_GROUPS) {
-  const canonical = group[0];
-  for (const alias of group) ALIAS_MAP.set(alias, canonical);
+type SkillScore = {
+  skill: string;
+  priority: 'required' | 'preferred';
+  status: 'matched' | 'partial' | 'missing';
+  evidence: string;
+  points: number;
+  weight: number;
+};
+
+const related: Record<string,string[]> = {
+  'react native':['react'], 'spring boot':['spring'], 'github actions':['jenkins','gitlab ci'],
+  'cloud networking':['networking'], 'api integration':['rest api','graphql'],
+  'ci cd':['continuous integration','continuous deployment','jenkins','github actions','gitlab ci'],
+  'infrastructure as code':['terraform','pulumi','cloudformation'], 'version control':['git'],
+  'automated testing':['unit testing','integration testing','jest','pytest','selenium'],
+  'unit testing':['jest','pytest','junit'], 'relational database design':['sql','postgresql','mysql'],
+  sql:['postgresql','mysql','sqlite'], 'cloud computing':['aws','gcp','azure'],
+  'cloud infrastructure':['aws','gcp','azure'], monitoring:['prometheus','grafana','nagios','cloudwatch'],
+  observability:['monitoring','logging','prometheus','grafana','nagios'],
+  'distributed systems':['microservices'], 'continuous deployment':['ci cd'],
+  kubernetes:['gke','eks','aks'], aws:['ec2','s3','eks'], gcp:['gke'],
+  'vector database':['pgvector','pinecone'], 'api design':['rest api','graphql'],
+  authentication:['oauth','jwt'], 'terraform cloud':['terraform'], 'github enterprise':['github'],
+  hooks:['usestate','useeffect'], 'state management':['redux','zustand'],
+};
+const vocabulary = [
+  ...KNOWN_PHRASES, ...Object.keys(related), ...Object.values(related).flat(),
+  ...'java scala kotlin swift ruby php rust dart flutter angular svelte express express.js nestjs django flask fastapi html css sass webpack redis dynamodb mariadb oracle firebase supabase nosql graphql grpc nginx apache kafka rabbitmq spark hadoop airflow pandas numpy pytorch tensorflow docker helm ansible bash powershell linux unix windows jenkins gitlab bitbucket argocd istio linkerd spinnaker harness iam rbac splunk cyberark networking troubleshooting debugging logging routing indexing authorization jira scrum agile figma excel tableau salesforce sap autocad matlab communication collaboration mentoring algorithms'.split(' '),
+  'c++','c#','.net','asp.net','gitlab ci','query optimization','cloud networking','disaster recovery',
+  'security automation','secure coding','code reviews','error handling','asynchronous programming',
+  'api integration','computer science','production support','application architecture','application security',
+  'system integrations','jfrog artifactory','cloud cost optimization','project management','financial analysis',
+  'customer service','digital marketing','data visualization','business analysis','content writing','supply chain',
+];
+const dictionary = new Map(vocabulary.map(t=>[t,t]));
+for (const group of ALIAS_GROUPS) for (const term of group) dictionary.set(term,group[0]);
+const pattern = new RegExp('(?<![\\p{L}\\p{N}+#])(?:' + [...dictionary.keys()]
+  .sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^$()|[\]\\]/g,'\\$&')).join('|') +
+  ')(?![\\p{L}\\p{N}+#])','gu');
+
+function findSkills(line: string) {
+  const text = line.toLowerCase().replace(/[-_/–]+/g,' ').replace(/\s+/g,' ');
+  const hits = [...text.matchAll(pattern)].filter(m =>
+    !/\b(?:no|not|without|no experience (?:in|with)|unfamiliar with)\s*$/.test(text.slice(0,m.index)));
+  return hits.map((m,i) => ({
+    term: dictionary.get(m[0])!, label: m[0],
+    gap: text.slice(m.index! + m[0].length, hits[i+1]?.index),
+  }));
 }
 
-function stemWord(word: string): string {
-  if (word.length <= 3) return word;
-  const canonical = ALIAS_MAP.get(word);
-  if (canonical) return canonical;
-  if (word.endsWith('ies') && word.length > 4) return word.slice(0, -3) + 'y';
-  if (word.endsWith('ing') && word.length > 5) return word.slice(0, -3);
-  if (word.endsWith('ment') && word.length > 6) return word.slice(0, -4);
-  if (word.endsWith('tion') && word.length > 6) return word.slice(0, -4) + 't';
-  if (word.endsWith('ers') && word.length > 5) return word.slice(0, -3);
-  if (word.endsWith('ed') && word.length > 4) return word.slice(0, -2);
-  if (word.endsWith('es') && word.length > 4 && !/[cs]hes$|xes$|ses$|zes$/.test(word)) return word.slice(0, -1);
-  if (word.endsWith('es') && word.length > 4) return word.slice(0, -2);
-  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 3) return word.slice(0, -1);
-  return word;
-}
-
-function rawTokens(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{N}]+(?:[+#]+|\.[\p{L}\p{N}]+)*/gu)
-    ?.filter((word) => word.length > 1 && !STOP_WORDS.has(word)) ?? [];
-}
-
-function normalizePhraseText(text: string): string {
-  return text.toLowerCase().replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ');
-}
-
-function termInResume(term: string, resumeNorm: string, resumeStems: Set<string>, resumeRaw: Set<string>): boolean {
-  const lower = term.toLowerCase();
-  if (lower.includes(' ')) {
-    if (resumeNorm.includes(lower)) return true;
-    const canonical = ALIAS_MAP.get(lower);
-    if (canonical) {
-      const group = ALIAS_GROUPS.find((entry) => entry[0] === canonical) ?? [];
-      return group.some((alias) => alias.includes(' ') ? resumeNorm.includes(alias) : resumeRaw.has(alias));
+function requirements(description: string) {
+  const groups = new Map<string,{terms:string[]; preferred:boolean}>();
+  let preferred = false;
+  const lines = description.replace(/&nbsp;/gi,' ')
+    .replace(/\(or comparable ([^)]+)\)/gi,' or $1')
+    .replace(/\b(kubernetes)\/(gke|eks|aks)\b/gi,'$1 alternatively $2')
+    .replace(/\b(Preferred|Required|Optional|Bonus)\s*:/gi,'\n$1:').split(/\r?\n/);
+  const start = lines.findIndex(l=>/^\s*(?:key skills and qualifications|minimum qualifications|basic qualifications|requirements|experience)\s*:?\s*$/i.test(l));
+  for (const raw of lines.slice(Math.max(0,start))) {
+    const line = raw.trim().replace(/^[•*#-]+\s*/,'');
+    if (!line) continue;
+    if (/^(?:benefits|what we offer|equal opportunity|about us|information security responsibilities)\s*:?$/i.test(line)) break;
+    if (start >= 0 && /^responsibilities\s*:?$/i.test(line)) break;
+    if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|good[- ]to[- ]have|desired)\b/i.test(line)) preferred = true;
+    if (/^(?:required|requirements|must[- ]have|minimum qualifications|basic qualifications|core skills|what you bring|responsibilities|education)\b/i.test(line)) preferred = false;
+    const optional = preferred || /\b(?:is a plus|is preferred|is optional)\b/i.test(line);
+    const hits = findSkills(line);
+    for (let i=0;i<hits.length;i++) {
+      // Only fold a comma list into a single requirement when it ends with "or".
+      let end = i;
+      while (end+1<hits.length && /^\s*,\s*$/.test(hits[end].gap)) end++;
+      if (i+1<hits.length && hits[i].gap.trim()==='alternatively') end = i+1;
+      else if (end+1<hits.length && /^\s*,?\s*(?:and )?or\s*$/.test(hits[end].gap)) end++;
+      else if (!/^\s*,?\s*or (?:equivalent|similar|comparable)\b/.test(hits[end].gap)) end = i;
+      const terms = [...new Set(hits.slice(i,end+1).map(h=>h.term))];
+      const key = [...terms].sort().join('|');
+      if (!groups.has(key) || !optional) groups.set(key,{terms,preferred:optional});
+      i=end;
     }
-    return false;
   }
-  const stem = stemWord(lower);
-  if (resumeRaw.has(lower) || resumeStems.has(stem)) return true;
-  const canonical = ALIAS_MAP.get(lower);
-  if (canonical) {
-    const group = ALIAS_GROUPS.find((entry) => entry[0] === canonical) ?? [];
-    return group.some((alias) => alias.includes(' ') ? resumeNorm.includes(alias) : resumeRaw.has(alias));
-  }
-  return false;
-}
-
-function splitSections(description: string): { requiredText: string; preferredText: string } {
-  const lines = description.split(/\r?\n/);
-  let mode: 'required' | 'preferred' = 'required';
-  const required: string[] = [];
-  const preferred: string[] = [];
-
-  for (const line of lines) {
-    const lower = line.toLowerCase().trim();
-    if (/^(nice[- ]to[- ]have|preferred|bonus|plus|optional|good to have|desired)\b/.test(lower)) {
-      mode = 'preferred';
-      preferred.push(line);
-      continue;
-    }
-    if (/^(required|requirements|must[- ]have|minimum qualifications|basic qualifications|core skills|what you bring|responsibilities)\b/.test(lower)) {
-      mode = 'required';
-      required.push(line);
-      continue;
-    }
-    if (mode === 'preferred' || /\b(nice to have|preferred|bonus|plus|optional)\b/.test(lower)) {
-      preferred.push(line);
-    } else {
-      required.push(line);
-    }
-  }
-  return { requiredText: required.join('\n'), preferredText: preferred.join('\n') };
+  return [...groups.values()].filter(g => g.terms.length===1 || !g.terms.some(t=>{
+    const direct = groups.get(t);
+    return direct && (!direct.preferred || g.preferred);
+  }));
 }
 
 export function compareResume(resume: string, description: string): ResumeComparison {
-  const resumeNorm = normalizePhraseText(resume);
-  const descNorm = normalizePhraseText(description);
-  const resumeTokens = rawTokens(resume);
-  const resumeRaw = new Set(resumeTokens);
-  const resumeStems = new Set(resumeTokens.map(stemWord));
-
-  const { requiredText, preferredText } = splitSections(description);
-  const requiredNorm = normalizePhraseText(requiredText);
-  const preferredNorm = normalizePhraseText(preferredText);
-
-  // Extract multi-word phrases present in the JD.
-  const phraseCandidates = new Set<string>();
-  for (const phrase of KNOWN_PHRASES) {
-    if (descNorm.includes(phrase)) phraseCandidates.add(phrase);
+  const evidence = new Map<string,string>();
+  for (const line of resume.split(/\r?\n/)) {
+    for (const hit of findSkills(line.replace(/https?:\/\/\S+|\S+@\S+/gi,''))) evidence.set(hit.term,hit.label);
   }
-  const phrases = [...phraseCandidates].slice(0, 14);
-  const phraseWords = new Set(phrases.flatMap((phrase) => phrase.split(' ')));
-
-  // Deduplicate single terms by canonical/stem form, preserving a readable label.
-  const counts = new Map<string, { label: string; count: number; inPreferredOnly: boolean }>();
-  const requiredStems = new Set(rawTokens(requiredText).map(stemWord));
-  const preferredStems = new Set(rawTokens(preferredText).map(stemWord));
-
-  for (const token of rawTokens(description)) {
-    if (phraseWords.has(token) && phrases.some((p) => p.split(' ').includes(token))) continue;
-    const key = stemWord(token);
-    const existing = counts.get(key);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      counts.set(key, {
-        label: token,
-        count: 1,
-        inPreferredOnly: preferredStems.has(key) && !requiredStems.has(key),
-      });
-    }
-  }
-
-  const singleTerms = [...counts.values()]
-    .sort((a, b) => Number(a.inPreferredOnly) - Number(b.inPreferredOnly) || b.count - a.count)
-    .slice(0, 26);
-
-  const requiredMatched: string[] = [];
-  const requiredMissing: string[] = [];
-  const preferredMatched: string[] = [];
-  const preferredMissing: string[] = [];
-  const phrasesMatched: string[] = [];
-  const phrasesMissing: string[] = [];
-
-  for (const phrase of phrases) {
-    const hit = termInResume(phrase, resumeNorm, resumeStems, resumeRaw);
-    if (hit) phrasesMatched.push(phrase);
-    else phrasesMissing.push(phrase);
-
-    const isPref = preferredNorm.includes(phrase) && !requiredNorm.includes(phrase);
-    if (isPref) (hit ? preferredMatched : preferredMissing).push(phrase);
-    else (hit ? requiredMatched : requiredMissing).push(phrase);
-  }
-
-  for (const entry of singleTerms) {
-    const hit = termInResume(entry.label, resumeNorm, resumeStems, resumeRaw);
-    if (entry.inPreferredOnly) (hit ? preferredMatched : preferredMissing).push(entry.label);
-    else (hit ? requiredMatched : requiredMissing).push(entry.label);
-  }
-
-  const matched = [...requiredMatched, ...preferredMatched];
-  const missing = [...requiredMissing, ...preferredMissing];
-  const totalWeight = (requiredMatched.length + requiredMissing.length) * 2 + preferredMatched.length + preferredMissing.length;
-  const matchedWeight = requiredMatched.length * 2 + preferredMatched.length;
-
+  const breakdown: SkillScore[] = requirements(description).map(({terms,preferred})=>{
+    const direct = terms.find(t=>evidence.has(t));
+    const near = terms.flatMap(t=>related[t] ?? []).find(t=>evidence.has(t));
+    const weight = preferred ? 1 : 2;
+    return {
+      skill: terms.join(' or '), priority: preferred ? 'preferred':'required',
+      status: direct ? 'matched' : near ? 'partial' : 'missing',
+      evidence: evidence.get(direct ?? near ?? '') ?? '',
+      points: direct ? weight : near ? weight/2 : 0, weight,
+    };
+  });
+  const list = (status: SkillScore['status'], priority?: SkillScore['priority']) =>
+    breakdown.filter(row=>row.status===status && (!priority || row.priority===priority)).map(row=>row.skill);
+  const matched = list('matched'), missing = list('missing'), partial = list('partial');
+  const earned = breakdown.reduce((sum,row)=>sum+row.points,0);
+  const possible = breakdown.reduce((sum,row)=>sum+row.weight,0);
   return {
-    matched,
-    missing,
-    requiredMatched,
-    requiredMissing,
-    preferredMatched,
-    preferredMissing,
-    phrasesMatched,
-    phrasesMissing,
-    percent: totalWeight ? Math.round((matchedWeight / totalWeight) * 100) : null,
+    matched, missing, partial, breakdown, earned, possible,
+    requiredMatched:list('matched','required'), requiredMissing:list('missing','required'),
+    preferredMatched:list('matched','preferred'), preferredMissing:list('missing','preferred'),
+    phrasesMatched:matched.filter(s=>s.includes(' ')), phrasesMissing:missing.filter(s=>s.includes(' ')),
+    percent: possible ? Math.round(100*earned/possible) : null,
   };
 }
