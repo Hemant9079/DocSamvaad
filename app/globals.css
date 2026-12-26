@@ -1472,6 +1472,13 @@ main:has(.history-card) { background: #edf1f5; }
 .matcher-tag-block .tags + .tags { margin-top: 8px; }
 .matcher-tag-block .tags strong { font-size: 12px; min-width: 66px; }
 .matcher-tag-block .tags.preferred span { background: var(--surface-soft); color: var(--text); }
+.matcher-tag-block .tags.related span { color: var(--text); background: color-mix(in srgb, #d79a29 18%, var(--surface)); }
+.score-ledger { font-size: 13px; color: var(--text); }
+.score-ledger summary { cursor: pointer; color: var(--primary-dark); font-weight: 650; padding: 6px 0; }
+.score-ledger ul { margin: 8px 0 0; padding: 0; }
+.score-ledger li { display: flex; justify-content: space-between; gap: 12px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
+.score-ledger small { display: block; font-size: 12px; }
+.score-ledger li > span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .matcher-edits { background: var(--tint); padding: 14px; border-radius: 9px; }
 .matcher-edits h4 { margin: 0; font-size: 15px; }
 .matcher-edits ul { padding-left: 18px; margin: 8px 0; font-size: 14px; line-height: 1.55; }

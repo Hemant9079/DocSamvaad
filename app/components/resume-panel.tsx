@@ -26,6 +26,7 @@ type MatchSnapshot = {
   roleHint: string;
   percent: number | null;
   matchedCount: number;
+  partialCount?: number;
   missingCount: number;
 };
 
@@ -468,6 +469,7 @@ export function ResumePanel({
       roleHint,
       percent: result.percent,
       matchedCount: result.matched.length,
+      partialCount: result.partial.length,
       missingCount: result.missing.length,
     };
     const nextHistory = [snapshot, ...history].slice(0, 5);
@@ -644,7 +646,7 @@ export function ResumePanel({
     }).catch(() => {});
   }
 
-  const allSelectableMissing = match ? [...new Set([...match.missing, ...selectedKeywords])] : selectedKeywords;
+  const allSelectableMissing = match ? [...new Set([...match.missing.flatMap(term => term.split(' or ')), ...selectedKeywords])] : selectedKeywords;
   const existingSkillCategories = (() => {
     const fromTailored = tailored?.resumeData?.sections
       .find((s) => s.kind === 'skills');
@@ -930,16 +932,37 @@ export function ResumePanel({
                   ) : (
                     <>
                       <div className="match-header">
-                        <h3>Match score <strong>{match.percent}%</strong></h3>
+                        <h3>Skill coverage <strong>{match.percent}%</strong></h3>
                         <div className="progress-track" role="progressbar" aria-label="Weighted skill match" aria-valuenow={match.percent} aria-valuemin={0} aria-valuemax={100}>
                           <div className="progress-fill" style={{ width: `${match.percent}%` }} />
                         </div>
-                        <p>Required skills count twice as much as preferred skills.</p>
+                        <p>{match.earned} of {match.possible} points · Required skills earn 2 points, preferred skills 1. Related evidence earns half credit.</p>
+                        <details className="score-ledger">
+                          <summary>How was this calculated?</summary>
+                          <p>Required skills earn 2 points and preferred skills earn 1. A full match earns all points, a partial match earns half and a missing skill earns zero. The percentage is rounded to the nearest whole number.</p>
+                          <p>Unlabeled skills default to required. One listed alternative is enough. Only recognized terms count. Review years of experience, qualifications and seniority separately.</p>
+                          <ul>
+                            {match.breakdown.map(row => (
+                              <li key={row.skill}>
+                                <div><b>{row.skill}</b><small>{row.priority} · {row.status}{row.evidence && <> · found “{row.evidence}”</>}</small></div>
+                                <span>{row.points} / {row.weight}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
                       </div>
                       <section className="matcher-tag-block">
                         <h4>Matched skills ({match.matched.length})</h4>
                         <div className="tags">
                           {match.matched.length ? match.matched.map(term => <span key={term}>{term}</span>) : 'No matching terms found.'}
+                        </div>
+                      </section>
+                      <section className="matcher-tag-block">
+                        <h4>Partial matches ({match.partial.length})</h4>
+                        <div className="tags related">
+                          {match.partial.length ? match.breakdown.filter(row => row.status === 'partial').map(row => (
+                            <span key={row.skill}>{row.skill} · related to {row.evidence}</span>
+                          )) : 'No partial matches.'}
                         </div>
                       </section>
                       <section className="matcher-tag-block">
@@ -956,11 +979,14 @@ export function ResumePanel({
                             {match.preferredMissing.map(term => <span key={term}>{term}</span>)}
                           </div>
                         )}
-                        {!match.missing.length && <p>All detected skills are present.</p>}
+                        {!match.missing.length && <p>{match.partial.length ? 'Review partial matches above.' : 'All detected skills are present.'}</p>}
                       </section>
                       <section className="matcher-edits">
                         <h4>Suggested edits</h4>
                         <ul>
+                          {match.partial.length > 0 && (
+                            <li>Check the related evidence for <strong>{match.partial[0]}</strong>. Name the exact skill only if you used it.</li>
+                          )}
                           {match.requiredMissing.length > 0 && (
                             <li>If you have experience with <strong>{match.requiredMissing.slice(0, 3).join(', ')}</strong>, describe where you used it in a project or role.</li>
                           )}
@@ -1197,7 +1223,7 @@ export function ResumePanel({
                     {history.map((item) => (
                       <div key={item.id} className="history-chip">
                         <strong title={item.roleHint}>{item.roleHint}</strong>
-                        <span>{item.percent ?? '—'}% · {item.matchedCount} hit / {item.missingCount} gap · {item.at}</span>
+                        <span>{item.percent ?? '—'}% · {item.matchedCount} hit / {item.partialCount !== undefined && <>{item.partialCount} partial / </>}{item.missingCount} gap · {item.at}</span>
                       </div>
                     ))}
                   </div>

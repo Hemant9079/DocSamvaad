@@ -47,6 +47,36 @@ describe('chunksFrom', () => {
 });
 
 describe('compareResume', () => {
+  it('keeps Docker separate from a Kubernetes/GKE alternative', () => {
+    const x = compareResume('Docker','Docker, Kubernetes/GKE, Ansible');
+    assert.equal(x.possible,6);
+    assert.deepEqual(x.missing,['kubernetes or gke','ansible']);
+  });
+  it('explains weighted partial credit and keeps missing skills separate', () => {
+    const x = compareResume('React.js, JS, Postgres', 'Required: React Native, JavaScript, Java\nPreferred: SQL');
+    assert.deepEqual(x.matched, ['javascript']);
+    assert.deepEqual(x.partial, ['react native','sql']);
+    assert.deepEqual(x.missing, ['java']);
+    assert.equal(x.earned, 3.5);
+    assert.equal(x.possible, 7);
+    assert.equal(x.percent, 50);
+    assert.equal(x.breakdown[0].evidence,'react.js');
+  });
+  it('scores alternatives once and ignores repeated aliases and benefits', () => {
+    const x = compareResume('K8s, AWS, Jenkins', 'Must-have: Kubernetes, k8s\nHarness, GitHub Actions, Jenkins, or equivalent tools.\nGood-to-have: AWS, Azure, or GCP.\nBenefits\nPython');
+    assert.equal(x.possible,5);
+    assert.equal(x.percent,100);
+    assert.equal(x.breakdown.length,3);
+  });
+  it('avoids false positives from links, unrelated terms and negation', () => {
+    const x = compareResume('JavaScript, NoSQL, no experience with Java, https://example.org/docker', 'Java, SQL, Docker');
+    assert.equal(x.percent,0);
+  });
+  it('uses the higher weight for a repeated alias', () => {
+    const x = compareResume('Postgres','Optional: PostgreSQL\nRequired: Postgres');
+    assert.equal(x.earned, 2);
+    assert.deepEqual(x.requiredMatched,['postgresql']);
+  });
   it('matches aliases, stemming, and multi-word phrases', () => {
     const resume = 'Built RESTful APIs in JS and Postgres. Practised ML, unit testing, and deployed services with Docker.';
     const jd = `
@@ -95,7 +125,7 @@ describe('compareResume', () => {
 
   it('keeps slash-separated skills independent while recognizing CI/CD', () => {
     const result = compareResume('Experience with HTML, CSS, and continuous integration.', 'Skills: HTML/CSS, CI/CD');
-    assert.ok(result.phrasesMatched.includes('ci cd'));
+    assert.ok(result.partial.includes('ci cd'));
     assert.ok(result.matched.includes('html'));
     assert.ok(result.matched.includes('css'));
   });
