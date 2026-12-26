@@ -1,9 +1,11 @@
 'use client';
 
+import './editor.css';
+
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import {
-  ArrowDownToLine, Bold, Bookmark, Check, Download, ExternalLink, FileCode2,
+  ChevronDown, Eye, PencilLine, Upload, Bold, Bookmark, Check, Download, ExternalLink, FileCode2,
   FileText, Italic, Play, Redo2, MessageSquare, Undo2,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
@@ -403,10 +405,77 @@ export function CvEditorPanel({
   const exportLatex = dirty ? draft.trim() : activeLatex;
 
   return (
-    <section className="card cv-studio-card resume-studio editor-studio-card" aria-labelledby="cv-studio-heading">
-      <div className="cv-studio-topbar">
-        <div className="cv-studio-inputs">
+    <section className="resume-studio editor-studio-card" aria-labelledby="cv-studio-heading">
+      <header className="work-heading">
+        <div className="editor-name">
+          <input
+            id="studio-file-name"
+            type="text"
+            className="studio-name-input"
+            aria-label="CV file name"
+            title={cvFileName || 'CV file name'}
+            maxLength={140}
+            placeholder="File name…"
+            value={cvFileName}
+            onChange={(event) => {
+              onCvFileNameChange(event.target.value);
+              onSavedHistoryChange(false);
+            }}
+          />
+          <label htmlFor="studio-file-name"><PencilLine size={18} /></label>
+        </div>
+        <div className="work-actions">
           {dirty ? 'Recompile before reviewing changes' : historyControls}
+          <button
+            type="button"
+            className="sample inline-btn"
+            disabled={!exportLatex || saving || savedHistory || dirty}
+            onClick={() => void saveToHistory()}
+          >
+            {savedHistory ? <Check size={14} /> : <Bookmark size={14} />}
+            {savedHistory ? 'Saved' : saving ? 'Saving…' : 'Save'}
+          </button>
+          <details className="export-menu">
+            <summary><Download size={16} /> Export <ChevronDown size={15} /></summary>
+            <div>
+              <button
+                type="button"
+                className="sample inline-btn"
+                disabled={dirty || !tailored?.resumeData}
+                onClick={() => tailored?.resumeData && downloadResumePdf(tailored.resumeData, style, `${slug}.pdf`)}
+              >
+                <FileText size={14} /> PDF
+              </button>
+              <button
+                type="button"
+                className="sample inline-btn"
+                disabled={dirty || !tailored?.resumeData}
+                onClick={() => tailored?.resumeData && downloadResumeDocx(tailored.resumeData, style, `${slug}.docx`)}
+              >
+                <Download size={14} /> DOCX
+              </button>
+              <button
+                type="button"
+                className="sample inline-btn"
+                disabled={!exportLatex}
+                onClick={() => downloadTex(exportLatex, `${slug}.tex`)}
+              >
+                .tex
+              </button>
+              <button
+                type="button"
+                className="sample inline-btn"
+                disabled={!exportLatex}
+                onClick={() => openInOverleaf(exportLatex, `${slug}.tex`)}
+              >
+                Overleaf <ExternalLink size={13} />
+              </button>
+            </div>
+          </details>
+        </div>
+      </header>
+      <div className="editor-tools">
+        <div className="editor-imports">
           <input
             type="file"
             accept="application/pdf,.pdf"
@@ -428,7 +497,7 @@ export function CvEditorPanel({
             }}
           />
           <button type="button" className="sample inline-btn" disabled={analyzing} onClick={() => pdfInput.current?.click()}>
-            <ArrowDownToLine size={14} /> {analyzing ? 'Analyzing CV…' : 'Upload CV PDF'}
+            <Upload size={16} /> {analyzing ? 'Analyzing CV…' : 'Upload CV PDF'}
           </button>
           <button type="button" className="sample inline-btn" disabled={analyzing} onClick={() => texInput.current?.click()}>
             <FileCode2 size={14} /> Import .tex
@@ -444,22 +513,10 @@ export function CvEditorPanel({
             </button>
           )}
         </div>
-
-        <div className="cv-studio-file-actions">
-          <input
-            id="studio-file-name"
-            type="text"
-            className="studio-name-input"
-            aria-label="CV file name"
-            title={cvFileName || 'CV file name'}
-            maxLength={140}
-            placeholder="File name…"
-            value={cvFileName}
-            onChange={(event) => {
-              onCvFileNameChange(event.target.value);
-              onSavedHistoryChange(false);
-            }}
-          />
+        <div className="editor-compile">
+          <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
+            <Eye size={16} /> {previewOnly ? 'Back to editor' : 'Preview'}
+          </button>
           <button
             type="button"
             className="overleaf-recompile-btn"
@@ -468,71 +525,19 @@ export function CvEditorPanel({
           >
             <Play size={13} fill="currentColor" /> Recompile
           </button>
-          <details className="export-menu">
-            <summary>Export</summary>
-            <div>
-          <button
-            type="button"
-            className="sample inline-btn"
-            disabled={dirty || !tailored?.resumeData}
-            onClick={() => tailored?.resumeData && downloadResumePdf(tailored.resumeData, style, `${slug}.pdf`)}
-          >
-            <FileText size={14} /> PDF
-          </button>
-          <button
-            type="button"
-            className="sample inline-btn"
-            disabled={dirty || !tailored?.resumeData}
-            onClick={() => tailored?.resumeData && downloadResumeDocx(tailored.resumeData, style, `${slug}.docx`)}
-          >
-            <Download size={14} /> DOCX
-          </button>
-          <button
-            type="button"
-            className="sample inline-btn"
-            disabled={!exportLatex}
-            onClick={() => downloadTex(exportLatex, `${slug}.tex`)}
-          >
-            .tex
-          </button>
-          <button
-            type="button"
-            className="sample inline-btn"
-            disabled={!exportLatex}
-            onClick={() => openInOverleaf(exportLatex, `${slug}.tex`)}
-          >
-            Overleaf <ExternalLink size={13} />
-          </button>
-            </div>
-          </details>
-          <button
-            type="button"
-            className="sample inline-btn"
-            disabled={!exportLatex || saving || savedHistory || dirty}
-            onClick={() => void saveToHistory()}
-          >
-            {savedHistory ? <Check size={14} /> : <Bookmark size={14} />}
-            {savedHistory ? 'Saved' : saving ? 'Saving…' : 'Save'}
-          </button>
         </div>
       </div>
-
       {(error || notice) && (
         <div className="cv-studio-banners">
           {error && <p className="error" role="alert">{error}</p>}
           {notice && <p className="notice" role="status">{notice}</p>}
         </div>
       )}
-
-      <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
-        {previewOnly ? 'Back to editor' : 'Preview'}
-      </button>
       <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
-        {/* LEFT PANE: main.tex code editor OR AI Assistant */}
         <div className="overleaf-left">
           <div className="overleaf-left-header">
             <div className="overleaf-file-tab">
-              <FileCode2 size={14} />
+              <FileCode2 size={17} />
               <span id="cv-studio-heading">main.tex</span>
               <span className={dirty ? 'tex-status dirty' : 'tex-status'}>
                 {dirty ? 'Recompile to save' : draft ? 'Up to date' : 'New'}
@@ -546,7 +551,7 @@ export function CvEditorPanel({
                 className={leftTab === 'code' ? 'ov-mode active' : 'ov-mode'}
                 onClick={() => setLeftTab('code')}
               >
-                Code
+                <FileCode2 size={16} /> Code
               </button>
               <button
                 type="button"
@@ -658,7 +663,6 @@ export function CvEditorPanel({
           )}
         </div>
 
-        {/* RIGHT PANE: Overleaf-style Recompile & Preview */}
         <ScaledPaperPreview
           resumeData={tailored?.resumeData}
           style={style}
@@ -667,7 +671,7 @@ export function CvEditorPanel({
           barLeft={<span className="ov-bar-title">{dirty ? "Preview · recompile to update" : "CV preview"}</span>}
           emptyNode={(
             <div className="overleaf-empty-preview">
-              <FileCode2 size={32} strokeWidth={1.3} />
+              <FileText className="editor-empty-icon" size={44} strokeWidth={1.3} />
               <h3>Preview your CV</h3>
               <p>{draft.trim() ? 'Recompile to preview your latest changes.' : 'Choose a template, import a CV or paste LaTeX in the editor.'}</p>
               <div className="ov-empty-actions">

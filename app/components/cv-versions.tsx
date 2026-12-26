@@ -1,5 +1,6 @@
 'use client';
 
+import { History } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { buildLineDiff } from '@/lib/latex';
 import { renderResumeLatex, structuredResumeToPlainText, type ResumeStyle, type StructuredResume } from '@/lib/resume-document';
@@ -62,7 +63,7 @@ export function useCvVersions({tailored, style, cvFileName}:CvUndoSnapshot, rest
     } catch { setError(true); }
   }
   const button = <>
-    <button className="assistant-icon-pill" type="button" disabled={busy} onClick={show}>Versions</button>
+    <button className="assistant-icon-pill" type="button" disabled={busy} onClick={show}><History size={16} /> Versions</button>
     {status === 'Retry save' && current
       ? <button type="button" onClick={()=>store(current)}>Retry save</button>
       : current && <small role="status">{status}</small>}
