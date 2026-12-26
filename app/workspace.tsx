@@ -723,6 +723,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
       };
 
       const willMutate = Boolean(data.updatedResume || data.updatedLatex || data.stylePatch || data.detectedStyle || data.cvFileName);
+      let editOutcome: AssistantChatMessage['editOutcome'];
       if (willMutate) {
         const plan = planReview({
           resume: tailored?.resumeData ?? data.originalResume, text: resume,
@@ -737,11 +738,13 @@ export function Workspace({ name, email }: { name: string; email: string }) {
         if (!accepted.length) {
           setAssistantMessages(messages => [...messages, {
             id: crypto.randomUUID(), role: 'assistant', text: plan.changes.length ? 'Changes discarded.' : 'No changes to review.',
+            editOutcome: plan.changes.length ? 'discarded' : undefined,
           }]);
           return;
         }
         if (revision !== versionRef.current) throw new Error('The CV changed during review. Please retry the edit.');
         const selected = plan.apply(accepted);
+        editOutcome = accepted.length === plan.changes.length ? 'applied' : 'mixed';
         data.updatedResume = selected.updatedResume;
         data.updatedLatex = selected.updatedLatex;
         data.detectedStyle = undefined;
@@ -876,6 +879,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           id: crypto.randomUUID(),
           role: 'assistant',
           text: data.reply,
+          editOutcome,
           changes: data.changes,
           warnings: data.warnings,
           actions,

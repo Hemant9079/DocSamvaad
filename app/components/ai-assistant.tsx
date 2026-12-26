@@ -1,4 +1,5 @@
 'use client';
+import { ResumeFeedback } from './resume-feedback';
 
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -7,6 +8,7 @@ import type { DiffLine } from '@/lib/latex';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 
 export type TailoredLatexResponse = {
+  skillFeedbackId?: string;
   latex: string;
   changesSummary: string[];
   mode: 'preserve' | 'template';
@@ -35,6 +37,7 @@ export type AssistantSourceItem = {
 };
 
 export type AssistantChatMessage = {
+  editOutcome?: 'discarded' | 'applied' | 'mixed';
   id: string;
   role: 'user' | 'assistant';
   text: string;
@@ -185,6 +188,7 @@ export function AiAssistantPanel({
                   {msg.changes.map((item, idx) => <li key={idx}>{item}</li>)}
                 </ul>
               )}
+              {msg.editOutcome && <ResumeFeedback kind="edit" context={msg.editOutcome} id={msg.id} />}
               {msg.actions && msg.actions.length > 0 && (
                 <div className="assistant-action-pills">
                   {msg.actions.map((act, idx) => <span key={idx}>{act}</span>)}

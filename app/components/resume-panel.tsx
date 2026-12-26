@@ -1,4 +1,5 @@
 'use client';
+import { ResumeFeedback } from './resume-feedback';
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -322,8 +323,10 @@ export function ResumePanel({
   const [previewOnly, setPreviewOnly] = useState(false);
   const [leftTab, setLeftTab] = useState<'inputs' | 'match' | 'code' | 'agent'>('inputs');
   const [match, setMatch] = useState<ResumeComparison | null>(null);
+  const [matchId,setMatchId] = useState('');
   const [history, setHistory] = useState<MatchSnapshot[]>([]);
   const [review, setReview] = useState<ResumeReview | null>(null);
+  const [reviewId,setReviewId] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState('');
 
@@ -457,6 +460,7 @@ export function ResumePanel({
     setPreviewOnly(false);
     const result = compareResume(effectiveResumeText, description);
     setMatch(result);
+    setMatchId(crypto.randomUUID());
     setReview(null);
     setReviewError('');
     setTailored(null);
@@ -483,7 +487,10 @@ export function ResumePanel({
   async function runAiReview() {
     if (reviewing || !canCompare) return;
     setPreviewOnly(false);
-    if (!match) setMatch(compareResume(effectiveResumeText, description));
+    if (!match) {
+      setMatch(compareResume(effectiveResumeText, description));
+      setMatchId(crypto.randomUUID());
+    }
     setReviewing(true);
     setReviewError('');
     setLeftTab('match');
@@ -498,6 +505,7 @@ export function ResumePanel({
         throw new Error(result.error ?? 'Could not run AI resume review.');
       }
       setReview(await response.json() as ResumeReview);
+      setReviewId(crypto.randomUUID());
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Could not run AI resume review.');
     } finally {
@@ -578,7 +586,7 @@ export function ResumePanel({
       }
       const plainAfter = data.resumeData ? structuredResumeToPlainText(data.resumeData) : latexToPlainText(data.latex);
       const afterMatch = description.trim() ? compareResume(plainAfter, description) : null;
-      setTailored({ ...data, afterPercent: afterMatch?.percent ?? null });
+      setTailored({ ...data, skillFeedbackId:crypto.randomUUID(), afterPercent: afterMatch?.percent ?? null });
       const suggested = description.trim().split(/\r?\n/)[0]?.replace(/^job\s*title\s*:\s*/i, '').trim().slice(0, 70);
       if (!tailored) setCvFileName(suggested ? `${suggested} - CV` : 'tailored-resume');
       setSavedHistory(false);
@@ -961,7 +969,8 @@ export function ResumePanel({
               {match && (
                 <div className="match matcher-match-box" aria-live="polite">
                   {match.percent === null ? (
-                    <p>Add specific skills to the job description to calculate a score.</p>
+                    <><p>Add specific skills to the job description to calculate a score.</p>
+                      <ResumeFeedback key={matchId} kind="match" id={matchId} context="unscored" /></>
                   ) : (
                     <>
                       <div className="match-header">
@@ -984,6 +993,8 @@ export function ResumePanel({
                           </ul>
                         </details>
                       </div>
+                      <ResumeFeedback key={matchId} kind="match" id={matchId}
+                        context={match.percent < 40 ? 'low' : match.percent < 75 ? 'medium' : 'high'} />
                       <section className="matcher-tag-block">
                         <h4>Matched skills ({match.matched.length})</h4>
                         <div className="tags">
@@ -1175,6 +1186,7 @@ export function ResumePanel({
 
                         {tailored && (
                           <div className="matcher-tailor-summary">
+                            {tailored.skillFeedbackId && <ResumeFeedback key={tailored.skillFeedbackId} kind="edit" context="skills" id={tailored.skillFeedbackId} />}
                             {tailored.readDirectlyFromPdf && <span className="mode-pill generated">Style matched from PDF</span>}
                             {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
                             {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (
@@ -1200,6 +1212,7 @@ export function ResumePanel({
                 <div className="ai-review" aria-live="polite">
                   <div className="answer-heading"><FileText size={15} /> Gemini Resume Review</div>
                   <p className="review-summary">{review.summary}</p>
+                  <ResumeFeedback key={reviewId} kind="match" context="review" id={reviewId} />
                   {review.strengths.length > 0 && (
                     <div className="review-block">
                       <h4>Strengths</h4>
