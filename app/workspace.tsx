@@ -1,11 +1,13 @@
 'use client';
 
+import './workspace.css';
+import './notes.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
   Undo2, Redo2, ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, CircleHelp,
-  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Pencil, Plus,
+  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LoaderCircle, LogOut, Pencil, Plus,
   Quote, RefreshCw, Trash2, X,
 } from 'lucide-react';
 import { checkpoint, planReview, stepVersion } from '@/lib/resume-review';
@@ -23,7 +25,6 @@ import type { AssistantChatMessage, AssistantSourceItem, CvUndoSnapshot, Tailore
 import { CvEditorPanel } from './components/cv-editor-panel';
 import { HistoryPanel } from './components/history-panel';
 import { MarkdownAnswer } from './components/markdown';
-import { OrbitalLoader } from './components/orbital-loader';
 import { PdfPreview } from './components/pdf-preview';
 import type { PreviewTarget } from './components/pdf-preview';
 import { ResumePanel } from './components/resume-panel';
@@ -950,7 +951,7 @@ export function Workspace({
   }
 
   return (
-    <div className="shell">
+    <div className="shell" data-workspace={section}>
       <header className="workspace-header">
         <div className="brand">
           <div className="brand-icon"><BookOpen size={22} /></div>
@@ -1020,7 +1021,7 @@ export function Workspace({
                   <button className="sample" onClick={() => { setLoadError(''); setReload(reload + 1); }}>Retry loading your workspace</button>
                 </>
               ) : (
-                <OrbitalLoader label="Loading your workspace..." size={10} />
+                <p role="status" className="workspace-loading"><LoaderCircle className="spin" size={21} /> Loading your workspace…</p>
               )}
             </div>
           ) : section === 'history' ? (
@@ -1056,36 +1057,31 @@ export function Workspace({
               onAssistantClear={() => setAssistantMessages([])}
             />
           ) : section !== 'resume' && activeChat && chatMode ? (
-            <section className={`card cv-studio-card notes-studio-card ${subTab === 'study' ? 'study-notebook' : ''}`} aria-labelledby="conversation-title">
-              <div className="cv-studio-topbar notes-toolbar">
-                <div className="cv-studio-inputs">
-                  <div className="overleaf-file-tab">
-                    <BookOpen size={14} />
-                    <span id="conversation-title">Notes chat</span>
-                    <span className="ov-page-pill">{activeChat.documents.length} PDF{activeChat.documents.length === 1 ? '' : 's'}</span>
-                  </div>
-                  <div className="overleaf-mode-switch" role="tablist" aria-label="Workspace mode">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={subTab === 'chat'}
-                      className={subTab === 'chat' ? 'ov-mode active' : 'ov-mode'}
-                      onClick={() => navigateTo(section, 'chat')}
-                    >
-                      <Quote size={13} /> Chat
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={subTab === 'study'}
-                      className={subTab === 'study' ? 'ov-mode active' : 'ov-mode'}
-                      onClick={() => navigateTo(section, 'study')}
-                    >
-                      <Layers size={13} /> Study {activeChat.decks.length > 0 && `(${activeChat.decks.length})`}
-                    </button>
-                  </div>
+            <section className={`notes-studio-card ${subTab === 'study' ? 'study-notebook' : ''}`} aria-labelledby="conversation-title">
+              <header className="work-heading notes-toolbar">
+                <h1 id="conversation-title">Notes chat</h1>
+                <span className="count">{activeChat.documents.length} PDF{activeChat.documents.length === 1 ? '' : 's'}</span>
+                <div className="overleaf-mode-switch" role="tablist" aria-label="Workspace mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={subTab === 'chat'}
+                    className={subTab === 'chat' ? 'ov-mode active' : 'ov-mode'}
+                    onClick={() => navigateTo(section, 'chat')}
+                  >
+                    <Quote size={16} /> Chat
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={subTab === 'study'}
+                    className={subTab === 'study' ? 'ov-mode active' : 'ov-mode'}
+                    onClick={() => navigateTo(section, 'study')}
+                  >
+                    <Layers size={16} /> Study {activeChat.decks.length > 0 && `(${activeChat.decks.length})`}
+                  </button>
                 </div>
-                <div className="cv-studio-file-actions">
+                <div className="notes-actions">
                   {subTab === 'chat' && turnCount > 0 && (
                     <>
                       <button
@@ -1116,8 +1112,166 @@ export function Workspace({
                     {collapseSources ? "Show sources" : "Hide sources"}
                   </button>
                 </div>
-              </div>
+              </header>
               <div className={["notes-studio-split", showSources && "sources-open", collapseSources && "sources-collapsed"].filter(Boolean).join(" ")}>
+                <aside className="notes-sources-pane" aria-labelledby="sources-title">
+                  <div className="overleaf-left-header">
+                    <div className="overleaf-file-tab">
+                      <LibraryBig size={18} />
+                      <span id="sources-title">Sources</span>
+                    </div>
+                    <span className="ov-page-pill">{activeChat.documents.length}</span>
+                  </div>
+                  <div className="library-body notes-sources-scroll">
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    ref={pdfInput}
+                    hidden
+                    onChange={(event) => {
+                      void upload(event.target.files?.[0], section);
+                      event.target.value = '';
+                    }}
+                  />
+                  <button
+                    className={dragging ? 'upload dragging' : 'upload'}
+                    disabled={!!loading}
+                    onClick={() => pdfInput.current?.click()}
+                    onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={(event) => handleDrop(event, section)}
+                  >
+                    <span className="upload-icon"><Plus size={18} /></span>
+                    <strong>{loading === section ? 'Reading PDF…' : dragging ? 'Drop PDF here' : chatMode.upload}</strong>
+                    <small>Drag &amp; drop or click · up to 4 MB</small>
+                  </button>
+
+                  {notices[section] && <p className="notice" role="status">{notices[section]}</p>}
+
+                  <div className="document-list">
+                    {activeChat.documents.map((doc) => {
+                      const selected = activeChat.selectedDocIds.includes(doc.id);
+                      return (
+                        <div className={selected ? 'document selected-doc' : 'document'} key={doc.id}>
+                          <input
+                            type="checkbox"
+                            className="doc-check"
+                            checked={selected}
+                            aria-label={`Filter chat and study tools to ${doc.name}`}
+                            onChange={() => toggleDocFilter(section, doc.id)}
+                          />
+                          <FileText size={17} />
+                          <div>
+                            {renamingDocId === doc.id ? (
+                              <input
+                                type="text"
+                                className="doc-rename-input"
+                                aria-label="Rename document"
+                                maxLength={250}
+                                autoFocus
+                                value={renameDocValue}
+                                onChange={(event) => setRenameDocValue(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void renameDocument(section, doc.id);
+                                  }
+                                  if (event.key === 'Escape') setRenamingDocId(null);
+                                }}
+                                onBlur={() => setRenamingDocId(null)}
+                              />
+                            ) : (
+                              <>
+                                <strong title={doc.name}>{doc.name}</strong>
+                                <small>
+                                  {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}
+                                  {doc.needsReindex && ' · Needs re-index'}
+                                </small>
+                              </>
+                            )}
+                          </div>
+                          <div className="doc-actions">
+                            {doc.needsReindex && (
+                              <button
+                                type="button"
+                                className="icon-button warn-icon"
+                                title="Re-index with current embedding model"
+                                aria-label={`Re-index ${doc.name}`}
+                                disabled={!!reindexingId || !!loading}
+                                onClick={() => void reindex(section, doc)}
+                              >
+                                <RefreshCw size={14} className={reindexingId === doc.id ? 'spin' : undefined} />
+                              </button>
+                            )}
+                            {renamingDocId === doc.id ? (
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Save name"
+                                aria-label="Save document name"
+                                onMouseDown={(event) => {
+                                  event.preventDefault();
+                                  void renameDocument(section, doc.id);
+                                }}
+                              >
+                                <Check size={14} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Rename source"
+                                aria-label={`Rename ${doc.name}`}
+                                disabled={!!loading}
+                                onClick={() => {
+                                  setRenamingDocId(doc.id);
+                                  setRenameDocValue(doc.name);
+                                }}
+                              >
+                                <Pencil size={13} />
+                              </button>
+                            )}
+                            {doc.hasPdf && (
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Preview PDF"
+                                aria-label={`Preview ${doc.name}`}
+                                onClick={() => setPreview({ documentId: doc.id, name: doc.name, page: 1 })}
+                              >
+                                <Eye size={14} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label={`Remove ${doc.name}`}
+                              title="Remove source"
+                              disabled={!!loading || busy === section}
+                              onClick={() => void remove(section, doc)}
+                            >
+                              <X size={15} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {!activeChat.documents.some(({ sampleId }) => sampleId === chatMode.sample) && (
+                    <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>
+                      <FileText size={16} /> Try a sample document <ArrowRight size={15} />
+                    </button>
+                  )}
+                  <p className="source-hint">
+                    <CircleHelp size={16} />
+                    {activeChat.documents.length > 0
+                      ? 'Checkboxes scope questions & flashcards to specific PDFs.'
+                      : 'Questions use the PDFs you add to this workspace.'}
+                  </p>
+                  </div>
+                </aside>
+
                 <div className="notes-main-pane">
                   {subTab === 'study' ? (
                     <div className="notes-study-scroll">
@@ -1290,164 +1444,6 @@ export function Workspace({
                     </>
                   )}
                 </div>
-
-                <aside className="notes-sources-pane" aria-labelledby="sources-title">
-                  <div className="overleaf-left-header">
-                    <div className="overleaf-file-tab">
-                      <LibraryBig size={14} />
-                      <span id="sources-title">Sources</span>
-                    </div>
-                    <span className="ov-page-pill">{activeChat.documents.length}</span>
-                  </div>
-                  <div className="library-body notes-sources-scroll">
-                  <input
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    ref={pdfInput}
-                    hidden
-                    onChange={(event) => {
-                      void upload(event.target.files?.[0], section);
-                      event.target.value = '';
-                    }}
-                  />
-                  <button
-                    className={dragging ? 'upload dragging' : 'upload'}
-                    disabled={!!loading}
-                    onClick={() => pdfInput.current?.click()}
-                    onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={(event) => handleDrop(event, section)}
-                  >
-                    <span className="upload-icon"><Plus size={18} /></span>
-                    <strong>{loading === section ? 'Reading PDF…' : dragging ? 'Drop PDF here' : chatMode.upload}</strong>
-                    <small>Drag &amp; drop or click · up to 4 MB</small>
-                  </button>
-
-                  {notices[section] && <p className="notice" role="status">{notices[section]}</p>}
-
-                  <div className="document-list">
-                    {activeChat.documents.map((doc) => {
-                      const selected = activeChat.selectedDocIds.includes(doc.id);
-                      return (
-                        <div className={selected ? 'document selected-doc' : 'document'} key={doc.id}>
-                          <input
-                            type="checkbox"
-                            className="doc-check"
-                            checked={selected}
-                            aria-label={`Filter chat and study tools to ${doc.name}`}
-                            onChange={() => toggleDocFilter(section, doc.id)}
-                          />
-                          <FileText size={17} />
-                          <div>
-                            {renamingDocId === doc.id ? (
-                              <input
-                                type="text"
-                                className="doc-rename-input"
-                                aria-label="Rename document"
-                                maxLength={250}
-                                autoFocus
-                                value={renameDocValue}
-                                onChange={(event) => setRenameDocValue(event.target.value)}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Enter') {
-                                    event.preventDefault();
-                                    void renameDocument(section, doc.id);
-                                  }
-                                  if (event.key === 'Escape') setRenamingDocId(null);
-                                }}
-                                onBlur={() => setRenamingDocId(null)}
-                              />
-                            ) : (
-                              <>
-                                <strong title={doc.name}>{doc.name}</strong>
-                                <small>
-                                  {doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}
-                                  {doc.needsReindex && ' · Needs re-index'}
-                                </small>
-                              </>
-                            )}
-                          </div>
-                          <div className="doc-actions">
-                            {doc.needsReindex && (
-                              <button
-                                type="button"
-                                className="icon-button warn-icon"
-                                title="Re-index with current embedding model"
-                                aria-label={`Re-index ${doc.name}`}
-                                disabled={!!reindexingId || !!loading}
-                                onClick={() => void reindex(section, doc)}
-                              >
-                                <RefreshCw size={14} className={reindexingId === doc.id ? 'spin' : undefined} />
-                              </button>
-                            )}
-                            {renamingDocId === doc.id ? (
-                              <button
-                                type="button"
-                                className="icon-button"
-                                title="Save name"
-                                aria-label="Save document name"
-                                onMouseDown={(event) => {
-                                  event.preventDefault();
-                                  void renameDocument(section, doc.id);
-                                }}
-                              >
-                                <Check size={14} />
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="icon-button"
-                                title="Rename source"
-                                aria-label={`Rename ${doc.name}`}
-                                disabled={!!loading}
-                                onClick={() => {
-                                  setRenamingDocId(doc.id);
-                                  setRenameDocValue(doc.name);
-                                }}
-                              >
-                                <Pencil size={13} />
-                              </button>
-                            )}
-                            {doc.hasPdf && (
-                              <button
-                                type="button"
-                                className="icon-button"
-                                title="Preview PDF"
-                                aria-label={`Preview ${doc.name}`}
-                                onClick={() => setPreview({ documentId: doc.id, name: doc.name, page: 1 })}
-                              >
-                                <Eye size={14} />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="icon-button"
-                              aria-label={`Remove ${doc.name}`}
-                              title="Remove source"
-                              disabled={!!loading || busy === section}
-                              onClick={() => void remove(section, doc)}
-                            >
-                              <X size={15} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {!activeChat.documents.some(({ sampleId }) => sampleId === chatMode.sample) && (
-                    <button className="sample" disabled={!!loading} onClick={() => void upload(undefined, section, true)}>
-                      <FileText size={16} /> Try a sample document <ArrowRight size={15} />
-                    </button>
-                  )}
-                  <p className="source-hint">
-                    <CircleHelp size={16} />
-                    {activeChat.documents.length > 0
-                      ? 'Checkboxes scope questions & flashcards to specific PDFs.'
-                      : 'Questions use the PDFs you add to this workspace.'}
-                  </p>
-                  </div>
-                </aside>
               </div>
             </section>
           ) : (

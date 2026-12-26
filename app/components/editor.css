@@ -1,0 +1,98 @@
+.shell[data-workspace="editor"] .main-content { max-width: 1760px; padding: 20px clamp(16px, 3vw, 52px) 26px; }
+.editor-studio-card { display: flex; flex-direction: column; gap: 14px; min-height: 0; flex: 1; }
+.editor-name, .editor-tools, .editor-imports, .editor-compile { display: flex; align-items: center; gap: 8px; }
+.editor-name { min-width: 0; }
+.editor-name .studio-name-input {
+  field-sizing: content;
+  width: auto;
+  flex: 0 1 auto;
+  max-width: min(50vw, 480px);
+  font: bold clamp(26px, 2.5vw, 34px)/1.2 var(--serif);
+  letter-spacing: -.04em;
+  height: auto;
+  background: transparent;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+}
+.editor-name label { display: grid; cursor: text; color: var(--primary); padding: 6px; }
+.editor-name .studio-name-input:focus { outline: 2px solid var(--primary); background: var(--paper); }
+.editor-tools { justify-content: space-between; flex-wrap: wrap; }
+.editor-imports, .editor-compile { flex-wrap: wrap; }
+.editor-studio-card .sample.inline-btn, .editor-studio-card .sample.preview-toggle, .editor-studio-card .export-menu summary {
+  margin: 0;
+  align-self: center;
+  min-height: 37px;
+  border: 1px solid var(--line-strong);
+  font-size: 13px;
+  padding: 7px 11px;
+}
+.editor-studio-card .export-menu summary { display: flex; gap: 7px; align-items: center; background: var(--surface); font-weight: 650; }
+.editor-studio-card .export-menu summary::-webkit-details-marker { display: none; }
+.editor-studio-card .export-menu[open] summary, .editor-studio-card .export-menu summary:hover { border-color: var(--primary); background: var(--tint); }
+.editor-studio-card .export-menu button { width: 100%; border: 0; }
+.editor-compile .overleaf-recompile-btn { min-height: 39px; padding-inline: 18px; }
+.editor-studio-card .cv-studio-banners { background: none; padding: 0; border: 0; }
+.editor-studio-card .cv-studio-banners :is(.error,.notice) { font-size: 13px; padding: 8px 12px; }
+.editor-studio-card .cv-studio-banners .notice { background: var(--surface-soft); }
+.editor-studio-card .overleaf-split { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; overflow: visible; }
+.editor-studio-card :is(.overleaf-left, .overleaf-right) { border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: var(--sheet-shadow); }
+.editor-studio-card .overleaf-left-header { padding: 8px 14px; }
+.editor-studio-card .overleaf-file-tab { font-size: 15px; }
+.editor-studio-card .tex-status { border-radius: 4px; padding: 4px 7px; font-size: 11px; }
+.editor-studio-card .overleaf-mode-switch { background: transparent; padding: 0; }
+.editor-studio-card .ov-mode.active { background: var(--tint); color: var(--primary-dark); }
+.editor-studio-card .overleaf-format-bar { padding-block: 5px; }
+.editor-studio-card .ov-tool-btn { min-height: 32px; min-width: 32px; color: var(--primary-dark); }
+.editor-studio-card .ov-tool-btn svg { height: 16px; width: 16px; }
+.editor-studio-card .ov-color-label { font-size: 13px; font-weight: 550; }
+.editor-studio-card .overleaf-code-area { min-height: 110px; }
+.editor-studio-card .overleaf-textarea, .editor-studio-card .overleaf-gutter span { font-size: 14px; line-height: 23px; }
+.editor-studio-card .overleaf-gutter span { height: 23px; }
+.editor-studio-card .overleaf-gutter { background: var(--paper); }
+.editor-studio-card .overleaf-textarea:focus { box-shadow: inset 0 0 0 2px var(--primary); }
+.editor-studio-card .cv-starters { background: var(--paper); padding: 16px 20px; }
+.editor-studio-card .cv-starters h3 { font: bold 20px var(--serif); letter-spacing: -.02em; }
+.editor-studio-card .cv-starters > div { gap: 0; }
+.editor-studio-card .cv-starters button { background: transparent; border: 0; border-radius: 0; padding: 8px; font-weight: 600; }
+.editor-studio-card .cv-starters button + button { border-left: 1px solid var(--line); }
+.editor-studio-card .cv-starters button:hover { background: var(--tint); }
+.editor-studio-card .cv-miniature { border: 1px solid #d1dade; box-shadow: 0 3px 6px #19344a1c; }
+.editor-studio-card .overleaf-preview-canvas { background: var(--surface-soft); }
+.editor-studio-card .overleaf-empty-preview { background: transparent; padding: 24px 12px; }
+.editor-studio-card .overleaf-empty-preview p { max-width: 32ch; font-size: 14px; }
+.editor-empty-icon { margin-bottom: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .cv-starters .cv-miniature { transition: transform .16s; }
+  .cv-starters button:is(:hover,:focus-visible) .cv-miniature { transform: translateY(-3px); }
+}
+@media (max-width: 1020px) {
+  .editor-studio-card .overleaf-split { grid-template-columns: minmax(0, 1fr); }
+  .editor-studio-card :is(.overleaf-left, .overleaf-right) { height: max(550px, calc(100dvh - 260px)); }
+  .editor-studio-card .overleaf-textarea { font-size: 16px; }
+  .editor-compile { margin-left: auto; }
+  .editor-studio-card .overleaf-mode-switch { width: auto; }
+}
+@media (max-width: 800px) {
+  .shell[data-workspace="editor"] .main-content { padding: 14px; }
+  .editor-studio-card { gap: 10px; }
+  .editor-studio-card .work-heading { gap: 8px; }
+  .editor-name .studio-name-input { max-width: calc(100vw - 70px); }
+  .editor-studio-card .work-actions { margin: 0; width: 100%; }
+  .editor-studio-card .overleaf-left-header { padding: 8px 10px; }
+  .editor-studio-card .sample.inline-btn, .editor-studio-card .sample.preview-toggle, .editor-studio-card .export-menu summary { padding-inline: 9px; min-height: 40px; }
+  .editor-studio-card .editor-compile { margin-left: 0; }
+  .editor-studio-card .cv-starters { padding: 12px 10px; }
+  .editor-studio-card .overleaf-format-bar { padding: 5px; gap: 3px; }
+  .editor-studio-card .ov-tool-btn { min-width: 34px; min-height: 38px; }
+  .editor-studio-card .overleaf-left, .editor-studio-card .overleaf-right { height: max(430px, calc(100dvh - 394px)); }
+  .editor-studio-card .overleaf-left:has(.cv-starters) { min-height: 490px; }
+  .editor-studio-card .export-menu { margin-left: auto; }
+}
+@media (max-width: 520px) {
+  .editor-studio-card .editor-compile, .editor-studio-card .editor-imports { width: 100%; }
+  .editor-studio-card .editor-tools button { flex: 1 1 auto; justify-content: center; }
+  .editor-studio-card .overleaf-mode-switch { width: 100%; }
+  .editor-studio-card .overleaf-file-tab { width: 100%; justify-content: start; }
+  .editor-studio-card .tex-status { margin-left: auto; }
+}

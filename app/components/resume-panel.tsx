@@ -1,9 +1,10 @@
 'use client';
+import './matcher.css';
 import { ResumeFeedback } from './resume-feedback';
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowDownToLine, ArrowRight, Bookmark, BriefcaseBusiness, Check, Clock, Copy,
+  ChartNoAxesColumn, ChevronDown, Eye, Files, ShieldCheck, Upload, ArrowRight, Bookmark, BriefcaseBusiness, Check, Clock, Copy,
   Download, ExternalLink, FileCode2, FileText, Lock, Palette, Play, Plus, RotateCcw, MessageSquare, Trash2, X,
 } from 'lucide-react';
 import { latexToPlainText } from '@/lib/latex';
@@ -327,6 +328,7 @@ export function ResumePanel({
   const [history, setHistory] = useState<MatchSnapshot[]>([]);
   const [review, setReview] = useState<ResumeReview | null>(null);
   const [reviewId,setReviewId] = useState('');
+  const resultsRef = useRef<HTMLDivElement>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState('');
 
@@ -454,6 +456,13 @@ export function ResumePanel({
       setTexError('Could not read the .tex file.');
     }
   }
+
+  useEffect(() => {
+    if (matchId || reviewId || reviewError) {
+      resultsRef.current?.scrollTo(0, 0);
+      resultsRef.current?.focus();
+    }
+  }, [matchId, reviewId, reviewError]);
 
   function runCompare() {
     if (!canCompare) return;
@@ -723,52 +732,102 @@ export function ResumePanel({
     <pre className="code-block latex-code studio-raw-tex"><code>{currentLatex}</code></pre>
   ) : undefined);
 
-  return (
-    <section className="card cv-studio-card resume-studio matcher-studio-card" aria-labelledby="matcher-heading">
-      <div className="cv-studio-topbar">
-        <div className="cv-studio-inputs">
-          {texDirty ? 'Recompile before reviewing changes' : historyControls}
-          <input
-            type="file"
-            accept="application/pdf,.pdf"
-            ref={resumeInput}
-            hidden
-            onChange={(event) => {
-              onUpload(event.target.files?.[0]);
-              event.target.value = '';
-            }}
-          />
-          <input
-            type="file"
-            accept=".tex,text/x-tex,text/plain"
-            ref={texInput}
-            hidden
-            onChange={(event) => {
-              void importTexFile(event.target.files?.[0]);
-              event.target.value = '';
-            }}
-          />
-          <button type="button" className="ov-bar-btn" disabled={loading} onClick={() => resumeInput.current?.click()}>
-            <ArrowDownToLine size={13} /> {loading ? 'Reading PDF…' : resumeName ? 'Replace PDF' : 'Import PDF'}
-          </button>
-          <button
-            type="button"
-            className={texSource ? 'ov-bar-btn active' : 'ov-bar-btn'}
-            onClick={() => texInput.current?.click()}
-          >
-            <FileCode2 size={13} /> {texName ? 'Replace .tex' : 'Import .tex'}
-          </button>
-          {match?.percent !== null && match?.percent !== undefined && (
-            <span className="ov-page-pill match-pill">
-              {tailored?.afterPercent !== null && tailored?.afterPercent !== undefined
-                ? `${match.percent}% → ${tailored.afterPercent}%`
-                : `${match.percent}% match`}
-            </span>
-          )}
-          {texSource && !match && <span className="ov-page-pill">Exact .tex locked</span>}
-        </div>
+  const reviewDetails = review && (
+    <details className="matcher-fold" open key={reviewId}>
+      <summary><FileText size={17} /> Gemini resume review <ChevronDown size={17} /></summary>
+      <div className="ai-review" aria-live="polite">
+        <p className="review-summary">{review.summary}</p>
+        <ResumeFeedback key={reviewId} kind="match" context="review" id={reviewId} />
+        {review.strengths.length > 0 && (
+          <div className="review-block">
+            <h4>Strengths</h4>
+            <ul className="md-list">{review.strengths.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          </div>
+        )}
+        {review.gaps.length > 0 && (
+          <div className="review-block">
+            <h4>Priority gaps</h4>
+            <div className="gap-list">
+              {review.gaps.map((gap, i) => (
+                <div key={i} className="gap-item">
+                  <span className={`priority-badge ${gap.priority}`}>{gap.priority}</span>
+                  <div><strong>{gap.item}</strong><p>{gap.advice}</p></div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {review.rewrites.length > 0 && (
+          <div className="review-block">
+            <h4>Suggested bullet rewrites</h4>
+            {review.rewrites.map((rw, i) => (
+              <div key={i} className="rewrite-card">
+                <small>Before: {rw.original}</small>
+                <p><strong>After:</strong> {rw.improved}</p>
+                {rw.reason && <small>{rw.reason}</small>}
+              </div>
+            ))}
+          </div>
+        )}
+        {review.interviewQuestions.length > 0 && (
+          <div className="review-block">
+            <h4>Likely interview questions</h4>
+            <ol className="md-list">{review.interviewQuestions.map((q, i) => <li key={i}>{q}</li>)}</ol>
+          </div>
+        )}
+      </div>
+    </details>
+  );
 
-        <div className="cv-studio-file-actions">
+  const editingInputs = leftTab === 'inputs' && !previewOnly;
+  const imports = (
+    <div className="matcher-imports">
+      <button type="button" className="ov-bar-btn" disabled={loading} onClick={() => resumeInput.current?.click()}>
+        <Upload size={16} /> {loading ? 'Reading PDF…' : resumeName ? 'Replace PDF' : 'Import PDF'}
+      </button>
+      <button
+        type="button"
+        className={texSource ? 'ov-bar-btn active' : 'ov-bar-btn'}
+        onClick={() => texInput.current?.click()}
+      >
+        <FileCode2 size={16} /> {texName ? 'Replace .tex' : 'Import .tex'}
+      </button>
+    </div>
+  );
+
+  return (
+    <section className="matcher-studio-card resume-studio" aria-labelledby="matcher-heading" data-tab={leftTab}>
+      <input
+        type="file"
+        accept="application/pdf,.pdf"
+        ref={resumeInput}
+        hidden
+        onChange={(event) => {
+          onUpload(event.target.files?.[0]);
+          event.target.value = '';
+        }}
+      />
+      <input
+        type="file"
+        accept=".tex,text/x-tex,text/plain"
+        ref={texInput}
+        hidden
+        onChange={(event) => {
+          void importTexFile(event.target.files?.[0]);
+          event.target.value = '';
+        }}
+      />
+      <header className="work-heading">
+        <h1 id="matcher-heading">Resume matcher</h1>
+        {match?.percent !== null && match?.percent !== undefined && (
+          <span className="ov-page-pill match-pill">
+            {tailored?.afterPercent !== null && tailored?.afterPercent !== undefined
+              ? `${match.percent}% → ${tailored.afterPercent}%`
+              : `${match.percent}% match`}
+          </span>
+        )}
+        {texSource && !match && <span className="ov-page-pill">Exact .tex locked</span>}
+        <div className="work-actions">
           {tailored && (
             <input
               id="cv-file-name"
@@ -785,122 +844,102 @@ export function ResumePanel({
               }}
             />
           )}
+          {texDirty ? 'Recompile before reviewing changes' : historyControls}
+        </div>
+      </header>
+      <div className="matcher-toolbar">
+        <div className="overleaf-mode-switch" role="tablist" aria-label="Resume matcher panel">
           <button
             type="button"
-            className="overleaf-recompile-btn"
-            disabled={!canCompare || loading}
-            onClick={runCompare}
+            role="tab"
+            aria-selected={leftTab === 'inputs'}
+            className={leftTab === 'inputs' ? 'ov-mode active' : 'ov-mode'}
+            onClick={() => { setPreviewOnly(false); setLeftTab('inputs'); }}
           >
-            <ArrowRight size={13} /> Compare
+            <Files size={16} /> Inputs
           </button>
           <button
             type="button"
-            className="ov-bar-btn"
-            disabled={!canCompare || loading || reviewing}
-            onClick={() => void runAiReview()}
+            role="tab"
+            aria-selected={leftTab === 'match'}
+            className={leftTab === 'match' ? 'ov-mode active' : 'ov-mode'}
+            onClick={() => { setPreviewOnly(false); setLeftTab('match'); }}
           >
-            <FileText size={13} /> {reviewing ? 'Reviewing…' : 'AI review'}
+            <ChartNoAxesColumn size={16} /> Match
+          </button>
+          {tailored && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === 'code'}
+              className={leftTab === 'code' ? 'ov-mode active' : 'ov-mode'}
+              onClick={() => { setPreviewOnly(false); setLeftTab('code'); }}
+            >
+              <FileCode2 size={16} /> Code{texDirty ? ' •' : ''}
+            </button>
+          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={leftTab === 'agent'}
+            className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
+            onClick={() => { setPreviewOnly(false); setLeftTab('agent'); }}
+          >
+            <MessageSquare size={16} /> Assistant
           </button>
         </div>
+        {!editingInputs && imports}
+        <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
+          <Eye size={16} /> {previewOnly ? 'Back to matcher' : 'Preview'}
+        </button>
       </div>
-
-      <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
-        {previewOnly ? 'Back to matcher' : 'Preview'}
-      </button>
+      {tailorError && <p role="alert" className="error">{tailorError}</p>}
       <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
-        {/* LEFT PANE: Inputs / Match & Tailor / Code / Agent */}
         <div className="overleaf-left">
-          <div className="overleaf-left-header">
-            <div className="overleaf-file-tab">
-              <BriefcaseBusiness size={14} />
-              <span id="matcher-heading">Matcher</span>
-            </div>
-            <div className="overleaf-mode-switch" role="tablist" aria-label="Resume matcher panel">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftTab === 'inputs'}
-                className={leftTab === 'inputs' ? 'ov-mode active' : 'ov-mode'}
-                onClick={() => setLeftTab('inputs')}
-              >
-                Inputs
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftTab === 'match'}
-                className={leftTab === 'match' ? 'ov-mode active' : 'ov-mode'}
-                onClick={() => setLeftTab('match')}
-              >
-                Match
-              </button>
-              {tailored && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === 'code'}
-                  className={leftTab === 'code' ? 'ov-mode active' : 'ov-mode'}
-                  onClick={() => setLeftTab('code')}
-                >
-                  Code{texDirty ? ' •' : ''}
-                </button>
-              )}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftTab === 'agent'}
-                className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
-                onClick={() => setLeftTab('agent')}
-              >
-                <MessageSquare size={14} /> Assistant
-              </button>
-            </div>
-          </div>
-
           {leftTab === 'inputs' ? (
-            <div className="matcher-left-scroll">
-              {texSource && (
-                <div className="tex-lock-banner">
-                  <span><Lock size={13} /> Layout locked from <strong>{texName}</strong></span>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Remove imported .tex file"
-                    title="Remove .tex file"
-                    onClick={() => { setTexSource(''); setTexName(''); setTailored(null); setMatch(null); }}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              )}
-
+            <div className="matcher-pages">
               <div className="matcher-input-card">
                 <div className="matcher-input-head">
-                  <label htmlFor="resume">Your resume</label>
-                  {resumeName && !texSource && (
-                    <div className="resume-actions">
-                      <a className="source-link" href="/api/resume?pdf">Saved PDF</a>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        disabled={loading}
-                        aria-label="Remove saved resume"
-                        title="Remove saved resume"
-                        onClick={() => {
-                          onRemoveResume();
-                          setMatch(null);
-                          setReview(null);
-                          setTailored(null);
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  )}
+                  <label htmlFor="resume"><FileText size={21} /> Your resume</label>
+                  {editingInputs && imports}
                 </div>
+                {texSource && (
+                  <div className="tex-lock-banner">
+                    <span><Lock size={13} /> Layout locked from <strong>{texName}</strong></span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Remove imported .tex file"
+                      title="Remove .tex file"
+                      onClick={() => { setTexSource(''); setTexName(''); setTailored(null); setMatch(null); }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
+                {resumeName && !texSource && (
+                  <div className="resume-actions">
+                    <a className="source-link" href="/api/resume?pdf">Saved PDF</a>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      disabled={loading}
+                      aria-label="Remove saved resume"
+                      title="Remove saved resume"
+                      onClick={() => {
+                        onRemoveResume();
+                        setMatch(null);
+                        setReview(null);
+                        setTailored(null);
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
                 <textarea
                   id="resume"
-                  placeholder="Import a PDF/.tex above, or paste your resume text here (saved locally)…"
+                  placeholder="Import a PDF or .tex file above, or paste your resume here. Pasted text is saved locally."
                   maxLength={50_000}
                   value={texSource || resume}
                   onChange={(event) => {
@@ -922,7 +961,7 @@ export function ResumePanel({
 
               <div className="matcher-input-card">
                 <div className="matcher-input-head">
-                  <label htmlFor="job">Job description</label>
+                  <label htmlFor="job"><BriefcaseBusiness size={21} /> Job description</label>
                   <small>{description.length ? `${description.length} chars` : 'Paste the job posting'}</small>
                 </div>
                 <textarea
@@ -938,21 +977,17 @@ export function ResumePanel({
                   }}
                 />
               </div>
-
-              <p className="matcher-hint">
-                Compare checks skills in your browser. AI review sends your resume and job description to Gemini for detailed feedback.
-              </p>
             </div>
           ) : leftTab === 'match' ? (
-            <div key="results" className="matcher-left-scroll">
+            <div key={matchId} ref={resultsRef} tabIndex={-1} className="matcher-left-scroll">
               {reviewError && <p role="alert" className="error">{reviewError}</p>}
-              {tailorError && <p role="alert" className="error">{tailorError}</p>}
+
 
               {!match && !review && (
                 <div className="matcher-empty-box">
                   <BriefcaseBusiness size={26} strokeWidth={1.5} />
                   <h4>Ready to compare</h4>
-                  <p>Paste your resume and job description in <strong>Inputs</strong>, then click <strong>Compare</strong> in the top bar.</p>
+                  <p>Paste your resume and job description in <strong>Inputs</strong>, then select <strong>Compare</strong>.</p>
                   <div className="resume-submit-row">
                     <button type="button" className="sample inline-btn" onClick={() => setLeftTab('inputs')}>
                       Go to Inputs
@@ -969,8 +1004,11 @@ export function ResumePanel({
               {match && (
                 <div className="match matcher-match-box" aria-live="polite">
                   {match.percent === null ? (
-                    <><p>Add specific skills to the job description to calculate a score.</p>
-                      <ResumeFeedback key={matchId} kind="match" id={matchId} context="unscored" /></>
+                    <>
+                      <p>Add specific skills to the job description to calculate a score.</p>
+                      <ResumeFeedback key={matchId} kind="match" id={matchId} context="unscored" />
+                      {reviewDetails}
+                    </>
                   ) : (
                     <>
                       <div className="match-header">
@@ -993,8 +1031,7 @@ export function ResumePanel({
                           </ul>
                         </details>
                       </div>
-                      <ResumeFeedback key={matchId} kind="match" id={matchId}
-                        context={match.percent < 40 ? 'low' : match.percent < 75 ? 'medium' : 'high'} />
+                      {reviewDetails}
                       <section className="matcher-tag-block">
                         <h4>Matched skills ({match.matched.length})</h4>
                         <div className="tags">
@@ -1044,219 +1081,180 @@ export function ResumePanel({
                         <button type="button" className="link-button" onClick={() => setLeftTab('inputs')}>Edit resume <ArrowRight size={14} /></button>
                       </section>
 
-                      <div className="latex-tailor">
-                        <h4><FileCode2 size={14} /> Tailor &amp; regenerate CV</h4>
-                        {!texSource && (
-                          <div className="style-toolbar" aria-label="Resume styling options">
-                            <div className="style-group">
-                              <span className="style-label"><Palette size={12} /></span>
-                              <div className="swatch-row">
-                                {ACCENT_PRESETS.map((preset) => (
-                                  <button
-                                    key={preset.value}
-                                    type="button"
-                                    title={preset.label}
-                                    aria-label={preset.label}
-                                    className={style.accentColor.toUpperCase() === preset.value ? 'color-swatch active' : 'color-swatch'}
-                                    style={{ backgroundColor: preset.value }}
-                                    onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value, linkColor: preset.value === '#483A92' ? '#2E3092' : preset.value }))}
+                      <ResumeFeedback key={matchId} kind="match" id={matchId}
+                        context={match.percent < 40 ? 'low' : match.percent < 75 ? 'medium' : 'high'} />
+
+                      <details className="matcher-fold" open={Boolean(tailored)}>
+                        <summary><FileCode2 size={17} /> Tailor &amp; regenerate CV <ChevronDown size={17} /></summary>
+                        <div className="latex-tailor">
+                          {!texSource && (
+                            <div className="style-toolbar" aria-label="Resume styling options">
+                              <div className="style-group">
+                                <span className="style-label"><Palette size={12} /></span>
+                                <div className="swatch-row">
+                                  {ACCENT_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset.value}
+                                      type="button"
+                                      title={preset.label}
+                                      aria-label={preset.label}
+                                      className={style.accentColor.toUpperCase() === preset.value ? 'color-swatch active' : 'color-swatch'}
+                                      style={{ backgroundColor: preset.value }}
+                                      onClick={() => setStyle((prev) => ({ ...prev, accentColor: preset.value, linkColor: preset.value === '#483A92' ? '#2E3092' : preset.value }))}
+                                    />
+                                  ))}
+                                  <input
+                                    type="color"
+                                    aria-label="Custom accent color"
+                                    className="color-picker"
+                                    value={style.accentColor}
+                                    onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase(), linkColor: event.target.value.toUpperCase() }))}
                                   />
-                                ))}
-                                <input
-                                  type="color"
-                                  aria-label="Custom accent color"
-                                  className="color-picker"
-                                  value={style.accentColor}
-                                  onChange={(event) => setStyle((prev) => ({ ...prev, accentColor: event.target.value.toUpperCase(), linkColor: event.target.value.toUpperCase() }))}
-                                />
+                                </div>
                               </div>
-                            </div>
-                            <label className="font-size-select">
-                              <select
-                                aria-label="Font family"
-                                value={style.fontFamily}
-                                onChange={(event) => setStyle((prev) => ({ ...prev, fontFamily: event.target.value as ResumeFontFamily }))}
-                              >
-                                <option value="serif">Serif</option>
-                                <option value="sans">Sans</option>
-                              </select>
-                            </label>
-                            <label className="font-size-select">
-                              <select
-                                aria-label="Font size"
-                                value={style.fontSize}
-                                onChange={(event) => setStyle((prev) => ({ ...prev, fontSize: event.target.value as ResumeSize }))}
-                              >
-                                <option value="9pt">9pt</option>
-                                <option value="10pt">10pt</option>
-                                <option value="11pt">11pt</option>
-                              </select>
-                            </label>
-                            <label className="font-size-select">
-                              <select
-                                aria-label="Header alignment"
-                                value={style.headerAlign}
-                                onChange={(event) => setStyle((prev) => ({ ...prev, headerAlign: event.target.value as ResumeHeaderAlign }))}
-                              >
-                                <option value="left">Left</option>
-                                <option value="center">Center</option>
-                              </select>
-                            </label>
-                            <label className="font-size-select">
-                              <select
-                                aria-label="Spacing"
-                                value={style.spacing}
-                                onChange={(event) => setStyle((prev) => ({ ...prev, spacing: event.target.value as ResumeSpacing }))}
-                              >
-                                <option value="compact">Compact</option>
-                                <option value="normal">Normal</option>
-                              </select>
-                            </label>
-                          </div>
-                        )}
-
-                        <p className="latex-instruction">Pick skills you genuinely know:</p>
-                        <div className="keyword-picker">
-                          {allSelectableMissing.map((term) => {
-                            const checked = selectedKeywords.includes(term);
-                            return (
-                              <label key={term} className={checked ? 'kw-chip selected' : 'kw-chip'}>
-                                <input type="checkbox" checked={checked} onChange={() => toggleKeyword(term)} />
-                                <span>{term}</span>
+                              <label className="font-size-select">
+                                <select
+                                  aria-label="Font family"
+                                  value={style.fontFamily}
+                                  onChange={(event) => setStyle((prev) => ({ ...prev, fontFamily: event.target.value as ResumeFontFamily }))}
+                                >
+                                  <option value="serif">Serif</option>
+                                  <option value="sans">Sans</option>
+                                </select>
                               </label>
-                            );
-                          })}
-                        </div>
+                              <label className="font-size-select">
+                                <select
+                                  aria-label="Font size"
+                                  value={style.fontSize}
+                                  onChange={(event) => setStyle((prev) => ({ ...prev, fontSize: event.target.value as ResumeSize }))}
+                                >
+                                  <option value="9pt">9pt</option>
+                                  <option value="10pt">10pt</option>
+                                  <option value="11pt">11pt</option>
+                                </select>
+                              </label>
+                              <label className="font-size-select">
+                                <select
+                                  aria-label="Header alignment"
+                                  value={style.headerAlign}
+                                  onChange={(event) => setStyle((prev) => ({ ...prev, headerAlign: event.target.value as ResumeHeaderAlign }))}
+                                >
+                                  <option value="left">Left</option>
+                                  <option value="center">Center</option>
+                                </select>
+                              </label>
+                              <label className="font-size-select">
+                                <select
+                                  aria-label="Spacing"
+                                  value={style.spacing}
+                                  onChange={(event) => setStyle((prev) => ({ ...prev, spacing: event.target.value as ResumeSpacing }))}
+                                >
+                                  <option value="compact">Compact</option>
+                                  <option value="normal">Normal</option>
+                                </select>
+                              </label>
+                            </div>
+                          )}
 
-                        <div className="latex-controls-row">
-                          <div className="custom-kw-group">
-                            <input
-                              type="text"
-                              aria-label="Add custom keyword"
-                              placeholder="Add keyword (e.g. Vercel)…"
-                              maxLength={60}
-                              value={customKeyword}
-                              onChange={(event) => setCustomKeyword(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  addCustomKeyword();
-                                }
-                              }}
-                            />
-                            <button type="button" className="sample inline-btn" onClick={addCustomKeyword}>
-                              <Plus size={13} /> Add
-                            </button>
+                          <p className="latex-instruction">Pick skills you genuinely know:</p>
+                          <div className="keyword-picker">
+                            {allSelectableMissing.map((term) => {
+                              const checked = selectedKeywords.includes(term);
+                              return (
+                                <label key={term} className={checked ? 'kw-chip selected' : 'kw-chip'}>
+                                  <input type="checkbox" checked={checked} onChange={() => toggleKeyword(term)} />
+                                  <span>{term}</span>
+                                </label>
+                              );
+                            })}
                           </div>
-                          <div className="kw-bulk-actions">
-                            {selectedKeywords.length > 0 && (
-                              <button type="button" className="link-button" onClick={() => setSelectedKeywords([])}>
-                                Clear
+
+                          <div className="latex-controls-row">
+                            <div className="custom-kw-group">
+                              <input
+                                type="text"
+                                aria-label="Add custom keyword"
+                                placeholder="Add keyword (e.g. Vercel)…"
+                                maxLength={60}
+                                value={customKeyword}
+                                onChange={(event) => setCustomKeyword(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    addCustomKeyword();
+                                  }
+                                }}
+                              />
+                              <button type="button" className="sample inline-btn" onClick={addCustomKeyword}>
+                                <Plus size={13} /> Add
                               </button>
-                            )}
+                            </div>
+                            <div className="kw-bulk-actions">
+                              {selectedKeywords.length > 0 && (
+                                <button type="button" className="link-button" onClick={() => setSelectedKeywords([])}>
+                                  Clear
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        {plannedPlacements.length > 0 && (
-                          <div className="placement-plan" aria-live="polite">
-                            <strong>Planned Skills placement:</strong>
-                            <ul>
-                              {plannedPlacements.map((group) => (
-                                <li key={group.category} className={group.skipped ? 'skipped' : undefined}>
-                                  <span className="plan-cat">
-                                    {group.category}
-                                    {group.isNewCategory && <em className="new-cat-pill">+ New</em>}
-                                  </span>
-                                  <span className="plan-items">{group.items.join(', ')}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          className="overleaf-recompile-btn matcher-regen-btn"
-                          disabled={texDirty || tailoring || !selectedKeywords.length}
-                          onClick={() => void regenerateLatex()}
-                        >
-                          <FileCode2 size={14} />
-                          {tailoring ? 'Regenerating CV…' : `Regenerate CV (${selectedKeywords.length} selected)`}
-                        </button>
-
-                        {tailored && (
-                          <div className="matcher-tailor-summary">
-                            {tailored.skillFeedbackId && <ResumeFeedback key={tailored.skillFeedbackId} kind="edit" context="skills" id={tailored.skillFeedbackId} />}
-                            {tailored.readDirectlyFromPdf && <span className="mode-pill generated">Style matched from PDF</span>}
-                            {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
-                            {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (
-                              <p className="notice">Added: <strong>{tailored.addedKeywords.join(', ')}</strong></p>
-                            )}
-                            {tailored.warnings.map((warning, idx) => (
-                              <p key={idx} className="notice">{warning}</p>
-                            ))}
-                            {tailored.changesSummary.length > 0 && (
-                              <ul className="md-list latex-summary">
-                                {tailored.changesSummary.map((item, idx) => <li key={idx}>{item}</li>)}
+                          {plannedPlacements.length > 0 && (
+                            <div className="placement-plan" aria-live="polite">
+                              <strong>Planned Skills placement:</strong>
+                              <ul>
+                                {plannedPlacements.map((group) => (
+                                  <li key={group.category} className={group.skipped ? 'skipped' : undefined}>
+                                    <span className="plan-cat">
+                                      {group.category}
+                                      {group.isNewCategory && <em className="new-cat-pill">+ New</em>}
+                                    </span>
+                                    <span className="plan-items">{group.items.join(', ')}</span>
+                                  </li>
+                                ))}
                               </ul>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            className="overleaf-recompile-btn matcher-regen-btn"
+                            disabled={texDirty || tailoring || !selectedKeywords.length}
+                            onClick={() => void regenerateLatex()}
+                          >
+                            <FileCode2 size={14} />
+                            {tailoring ? 'Regenerating CV…' : `Regenerate CV (${selectedKeywords.length} selected)`}
+                          </button>
+
+                          {tailored && (
+                            <div className="matcher-tailor-summary">
+                              {tailored.skillFeedbackId && <ResumeFeedback key={tailored.skillFeedbackId} kind="edit" context="skills" id={tailored.skillFeedbackId} />}
+                              {tailored.readDirectlyFromPdf && <span className="mode-pill generated">Style matched from PDF</span>}
+                              {tailored.preambleLocked && <span className="mode-pill generated">Preamble locked</span>}
+                              {tailored.addedKeywords && tailored.addedKeywords.length > 0 && (
+                                <p className="notice">Added: <strong>{tailored.addedKeywords.join(', ')}</strong></p>
+                              )}
+                              {tailored.warnings.map((warning, idx) => (
+                                <p key={idx} className="notice">{warning}</p>
+                              ))}
+                              {tailored.changesSummary.length > 0 && (
+                                <ul className="md-list latex-summary">
+                                  {tailored.changesSummary.map((item, idx) => <li key={idx}>{item}</li>)}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </details>
                     </>
                   )}
                 </div>
               )}
 
-              {review && (
-                <div className="ai-review" aria-live="polite">
-                  <div className="answer-heading"><FileText size={15} /> Gemini Resume Review</div>
-                  <p className="review-summary">{review.summary}</p>
-                  <ResumeFeedback key={reviewId} kind="match" context="review" id={reviewId} />
-                  {review.strengths.length > 0 && (
-                    <div className="review-block">
-                      <h4>Strengths</h4>
-                      <ul className="md-list">{review.strengths.map((item, i) => <li key={i}>{item}</li>)}</ul>
-                    </div>
-                  )}
-                  {review.gaps.length > 0 && (
-                    <div className="review-block">
-                      <h4>Priority gaps</h4>
-                      <div className="gap-list">
-                        {review.gaps.map((gap, i) => (
-                          <div key={i} className="gap-item">
-                            <span className={`priority-badge ${gap.priority}`}>{gap.priority}</span>
-                            <div><strong>{gap.item}</strong><p>{gap.advice}</p></div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {review.rewrites.length > 0 && (
-                    <div className="review-block">
-                      <h4>Suggested bullet rewrites</h4>
-                      {review.rewrites.map((rw, i) => (
-                        <div key={i} className="rewrite-card">
-                          <small>Before: {rw.original}</small>
-                          <p><strong>After:</strong> {rw.improved}</p>
-                          {rw.reason && <small>{rw.reason}</small>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {review.interviewQuestions.length > 0 && (
-                    <div className="review-block">
-                      <h4>Likely interview questions</h4>
-                      <ol className="md-list">{review.interviewQuestions.map((q, i) => <li key={i}>{q}</li>)}</ol>
-                    </div>
-                  )}
-                </div>
-              )}
-
+              {!match && reviewDetails}
               {history.length > 0 && (
-                <div className="match-history">
+                <details className="matcher-fold">
+                  <summary><Clock size={17} /> Recent comparisons <ChevronDown size={17} /></summary>
                   <div className="match-history-header">
-                    <h4><Clock size={13} /> Recent comparisons</h4>
                     <button
                       type="button"
                       className="link-button"
@@ -1273,7 +1271,7 @@ export function ResumePanel({
                       </div>
                     ))}
                   </div>
-                </div>
+                </details>
               )}
             </div>
           ) : leftTab === 'code' && tailored ? (
@@ -1425,6 +1423,25 @@ export function ResumePanel({
           )}
         />
       </div>
+      <footer className="matcher-run">
+        {editingInputs && (
+          <p className="matcher-hint">
+            <ShieldCheck size={19} />
+            <span>Compare checks skills in your browser. AI review sends your resume and job description to Gemini for detailed feedback.</span>
+          </p>
+        )}
+        <button
+          type="button"
+          className="ov-bar-btn"
+          disabled={!canCompare || loading || reviewing}
+          onClick={() => void runAiReview()}
+        >
+          <FileText size={17} /> {reviewing ? 'Reviewing…' : 'AI review'}
+        </button>
+        <button type="button" className="primary" disabled={!canCompare || loading} onClick={runCompare}>
+          Compare <ArrowRight size={17} />
+        </button>
+      </footer>
     </section>
   );
 }

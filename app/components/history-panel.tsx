@@ -1,10 +1,12 @@
 'use client';
 
+import './history.css';
+
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   ArrowRight, BookOpen, Check, Copy, Download, ExternalLink, FileCode2,
-  FileText, GraduationCap, FolderOpen, Layers, ListChecks,
+  FileText, GraduationCap, FolderOpen, Layers, ListChecks, LoaderCircle,
   Pencil, Plus, Search, StickyNote, Trash2, X,
 } from 'lucide-react';
 import { DEFAULT_RESUME_STYLE, normalizeResumeStyle, validateStructuredResume } from '@/lib/resume-document';
@@ -239,23 +241,21 @@ export function HistoryPanel({
   const noteCount = items.filter((item) => item.kind === 'note').length;
 
   return (
-    <section className="card resume-card history-card" aria-labelledby="history-title">
-      <div className="card-header history-header">
-        <div className="section-title">
-          <FolderOpen size={17} />
-          <h2 id="history-title">History</h2>
-        </div>
+    <section className="history-card" aria-labelledby="history-title">
+      <header className="work-heading history-header">
+        <h1 id="history-title">History</h1>
         <button type="button" className="primary" onClick={() => setAddingNote((prev) => !prev)}>
           {addingNote ? <X size={15} /> : <Plus size={15} />}
           {addingNote ? 'Cancel' : 'New note'}
         </button>
-      </div>
+      </header>
 
-      <div className="resume-body history-body">
+      <div className="history-body">
         {addingNote && (
           <form className="history-note-form" onSubmit={createNote}>
             <input
               type="text"
+              aria-label="Note title"
               placeholder="Note title (e.g. DBMS viva notes, Interview checklist)…"
               maxLength={140}
               required
@@ -263,6 +263,7 @@ export function HistoryPanel({
               onChange={(event) => setNoteTitle(event.target.value)}
             />
             <textarea
+              aria-label="Note content"
               placeholder="Write anything you want saved across devices (supports Markdown)…"
               maxLength={80_000}
               required
@@ -293,7 +294,7 @@ export function HistoryPanel({
             </button>
           </div>
           <div className="history-search">
-            <Search size={15} />
+            <Search size={18} />
             <input
               type="search"
               aria-label="Search saved history"
@@ -307,11 +308,11 @@ export function HistoryPanel({
         {error && <p role="alert" className="error">{error}</p>}
 
         {loading ? (
-          <p role="status" className="privacy-hint">Loading your saved history…</p>
+          <p role="status" className="workspace-loading"><LoaderCircle className="spin" size={20} /> Loading your saved history…</p>
         ) : !entries.length ? (
           <div className="welcome study-empty">
             <div className="welcome-icon">{normalizedQuery ? <Search size={24} /> : <FolderOpen size={24} />}</div>
-              <h3>{normalizedQuery ? 'No matching results' : 'Nothing saved here yet'}</h3>
+            <h3>{normalizedQuery ? 'No matching results' : 'Nothing saved here yet'}</h3>
             <p>{normalizedQuery ? 'Try another search term or clear your search.' : 'Save a CV, bookmark a chat answer or create a note to see it here.'}</p>
           </div>
         ) : Array.from(days, ([date, group]) => (

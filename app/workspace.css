@@ -1,0 +1,144 @@
+/* Keep workspace colors local. The login page has its own palette. */
+.shell {
+  --desk: #dce7e3;
+  --grid: #48696212;
+  --paper: #fffcf3;
+  --rule: #859ebc38;
+  --surface: #fffefa;
+  --surface-input: #fffefa;
+  --surface-soft: #f1f5f2;
+  --text: #19344a;
+  --muted: #506475;
+  --primary: #225678;
+  --primary-dark: #183f5d;
+  --line: #d3deda;
+  --line-strong: #afc2c3;
+  --tint: #dfebec;
+  --sheet-shadow: 0 2px 0 #b6c7c7, 0 4px 0 var(--paper), 0 6px 0 #365768, 0 12px 24px #142f4014;
+  --serif: Georgia, 'Times New Roman', serif;
+  color: var(--text);
+  background:
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) center / 28px 28px,
+    linear-gradient(var(--grid) 1px, transparent 1px) center / 28px 28px,
+    var(--desk);
+}
+:root[data-theme="dark"] .shell {
+  --desk: #0e1a26;
+  --grid: #7498ae16;
+  --paper: #1a2e42;
+  --rule: #83aace26;
+  --surface: #16283a;
+  --surface-input: #122337;
+  --surface-soft: #122337;
+  --text: #eff6ff;
+  --muted: #b8cad8;
+  --primary: #a5d6fa;
+  --primary-dark: #c6e6ff;
+  --line: #354d60;
+  --line-strong: #526e84;
+  --tint: #2b465f;
+  --sheet-shadow: 0 2px 0 #496075, 0 4px 0 var(--paper), 0 6px 0 #34556e, 0 12px 24px #050d1640;
+}
+.shell :focus-visible { outline-color: var(--primary); outline-offset: 2px; }
+.shell .workspace-header { padding-inline: clamp(16px, 4vw, 76px); border-color: var(--line-strong); }
+.shell .brand { font: bold 23px var(--serif); letter-spacing: -.045em; gap: 9px; }
+.shell .brand-icon { border-radius: 8px; box-shadow: none; color: var(--paper); }
+.shell .nav-item.selected { color: var(--primary); }
+.shell .nav-item.selected::after { height: 2px; background: var(--primary); }
+.shell :where(.main-content) :is(.primary, .send, .overleaf-recompile-btn, .assistant-avatar, .assistant-msg.user) {
+  background: var(--primary);
+  color: var(--surface-input);
+  box-shadow: none;
+  border-radius: 7px;
+}
+.shell :where(.main-content) :is(.primary, .send, .overleaf-recompile-btn):hover:not(:disabled) {
+  background: var(--primary-dark);
+  color: var(--surface-input);
+}
+.shell .card { border-radius: 10px; box-shadow: 0 4px 16px #192e4012; }
+.shell .error {
+  font-size: 13px;
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  border-inline-start: 3px solid var(--danger);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.shell .main-content > .resume-body { margin: auto; padding: 32px; background: var(--paper); }
+.shell .main-content > .resume-body [role="status"] { color: var(--text); }
+.shell .main-content.editor-mode {
+  padding: clamp(16px, 3.8vh, 42px) clamp(20px, 5vw, 88px) 28px;
+  max-width: 1580px;
+  min-height: 640px;
+}
+.work-heading, .work-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.work-heading { justify-content: space-between; gap: 12px; }
+.work-heading h1 { font: bold clamp(28px, 3vw, 38px)/1.16 var(--serif); letter-spacing: -.04em; }
+.work-actions { margin-inline-start: auto; font-size: 13px; color: var(--muted); }
+.work-actions .assistant-icon-pill, .work-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  min-height: 37px;
+  padding-inline: 13px;
+}
+.shell .resume-studio :is(.ov-page-pill:not(.warn), .ov-fit-btn) {
+  color: var(--primary-dark);
+  background: var(--tint);
+  border-color: var(--line-strong);
+}
+.shell .resume-studio .ov-fit-btn.active { border-color: var(--primary); }
+.shell .resume-studio .ov-bar-btn {
+  border-color: var(--line-strong);
+  gap: 7px;
+  padding-inline: 11px;
+}
+.shell .resume-studio .overleaf-preview-bar { padding: 10px 14px; }
+.shell .overleaf-agent-wrap .assistant-empty-badge, .shell .overleaf-agent-wrap .rag-toggle:is(.active, :hover) {
+  background: var(--tint);
+  color: var(--primary-dark);
+  border-color: var(--primary);
+}
+.shell .overleaf-agent-wrap .assistant-chips button svg, .shell .overleaf-agent-wrap .assistant-composer textarea::placeholder { color: var(--muted); }
+.shell .overleaf-agent-wrap .assistant-composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px var(--tint); }
+.shell .overleaf-agent-wrap .assistant-msg.bot.err { color: var(--danger); }
+.shell .overleaf-agent-wrap .assistant-chips button:hover:not(:disabled) { color: var(--primary-dark); border-color: var(--primary); }
+.shell .overleaf-empty-preview { background: transparent; }
+.shell .overleaf-empty-preview h3, .shell .assistant-empty h4 { font: bold 22px/1.25 var(--serif); }
+.shell .assistant-empty p, .shell .assistant-chips button, .shell .assistant-msg { font-size: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .shell button { transition: background-color .15s, color .15s, border-color .15s; }
+  .shell .main-content > section { animation: settle-paper .2s ease-out; }
+  @keyframes settle-paper { from { opacity: .7; transform: translateY(3px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell *, .shell *::before, .shell *::after { animation: none !important; transition: none !important; scroll-behavior: auto; }
+}
+@media (max-width: 1020px) {
+  .shell .main-content.editor-mode { min-height: 0; padding: 20px 18px 24px; }
+}
+@media (max-width: 800px) {
+  .shell .main-content.editor-mode { padding: 18px 14px 16px; }
+  .shell .workspace-header nav { box-shadow: 0 -3px 12px #1a36420b; }
+  .shell .brand { font-size: 21px; }
+  .work-heading h1 { font-size: 26px; }
+  .work-actions { gap: 6px; }
+  .work-actions .assistant-icon-pill { padding-inline: 9px; }
+}
+.workspace-loading { display: flex; gap: 12px; align-items: center; font-size: 15px; }
+.shell .assistant-source-chip summary { color: var(--primary-dark); font-size: 13px; }
+.shell .assistant-chips { gap: 0; max-width: 520px; }
+.shell .overleaf-agent-wrap .assistant-chips button { min-height: 41px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.shell .overleaf-agent-wrap .assistant-chips button:hover:not(:disabled) { background: var(--tint); }
+.shell .assistant-composer textarea { font-size: 15px; }
+.shell .assistant-header .rag-toggle { font-size: 12px; min-height: 32px; border-radius: 6px; padding-inline: 10px; }
+.shell .cv-updating-badge { color: var(--surface-input); box-shadow: none; border-radius: 5px; }
+.shell .assistant-status, .shell .assistant-hint { font-size: 12px; }
+.shell .work-actions small { font-size: 12px; }
+.shell .review-dialog h2 { font: bold 23px var(--serif); }
