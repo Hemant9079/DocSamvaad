@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
-import { ArrowRight, BookOpen } from 'lucide-react';
+import { ArrowRight, BookOpen, Eye, EyeOff } from 'lucide-react';
+import { ThemeToggle } from './components/theme-toggle';
 
 const client = createAuthClient();
 
@@ -34,25 +35,53 @@ export function Login({ configured }: { configured: boolean }) {
     }
   }
 
-  return <main className="login-page">
-    <section className="card login-card" aria-labelledby="login-heading">
-      <div className="brand"><div className="brand-icon"><BookOpen size={22} /></div><div>DocSamvaad<span>Student workspace</span></div></div>
-      <h1 id="login-heading">{registering ? 'Create your account' : 'Sign in to your study desk'}</h1>
-      <p>Your PDFs and conversations are saved to your account.</p>
-      {configured ? <>
-        <form method="post" onSubmit={submit} className="login-form">
-          {registering && <label>Name<input name="name" autoComplete="name" required maxLength={100} /></label>}
-          <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
-          <label>Password<input name="password" type={showPassword ? "text" : "password"} autoComplete={registering ? 'new-password' : 'current-password'} required minLength={8} maxLength={128} /></label>
-          <button type="button" className="link-button" aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide password" : "Show password"}</button>
-          {registering && <small>Use 8–128 characters.</small>}
-          {error && <p role="alert" className="error">{error}</p>}
-          <button className="primary" disabled={busy}>{busy ? 'Please wait...' : registering ? 'Create account' : 'Sign in'} <ArrowRight size={17} /></button>
-        </form>
-        <button className="sample" disabled={busy} onClick={() => { setRegistering(!registering); setError(''); }}>
-          {registering ? 'Already have an account? Sign in' : 'New to DocSamvaad? Create an account'}
-        </button>
-      </> : <p className="error">Configure the database and login in your local environment to get started.</p>}
-    </section>
-  </main>;
+  return (
+    <main className="login-page">
+      <section className="login-card" aria-labelledby="login-heading">
+        <div className="login-binding" aria-hidden="true" />
+        <div className="login-pencil" aria-hidden="true" />
+        <header>
+          <div className="brand"><BookOpen size={25} /> DocSamvaad</div>
+          <ThemeToggle />
+        </header>
+        <h1 id="login-heading">{registering ? 'Create your account' : 'Welcome back'}</h1>
+        <p>{registering ? 'Keep your notes, study sets and CVs together.' : 'Sign in to pick up where you left off.'}</p>
+        {configured ? (
+          <>
+            <form method="post" onSubmit={submit} className="login-form">
+              {registering && (
+                <label>Name<input name="name" placeholder="Your name" autoComplete="name" required maxLength={100} /></label>
+              )}
+              <label>Email<input name="email" placeholder="you@example.com" type="email" autoComplete="email" required maxLength={254} /></label>
+              <div className="login-password">
+                <label htmlFor="login-password">Password</label>
+                <input id="login-password" name="password" type={showPassword ? 'text' : 'password'}
+                  autoComplete={registering ? 'new-password' : 'current-password'} required minLength={8} maxLength={128}
+                  aria-describedby={registering ? 'password-hint' : undefined} />
+                <button type="button" className="icon-button" aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPassword(!showPassword)}>
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {registering && <small id="password-hint">Use 8–128 characters.</small>}
+              {error && <p role="alert" className="error">{error}</p>}
+              <button type="submit" className="primary" disabled={busy}>
+                {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'} <ArrowRight size={17} />
+              </button>
+            </form>
+            <footer>
+              {registering ? 'Already have an account?' : 'New to DocSamvaad?'}{' '}
+              <button type="button" disabled={busy} onClick={() => {
+                setRegistering(!registering);
+                setShowPassword(false);
+                setError('');
+              }}>
+                {registering ? 'Sign in' : 'Create an account'}
+              </button>
+            </footer>
+          </>
+        ) : <p className="error">Configure the database and login in your local environment to get started.</p>}
+      </section>
+    </main>
+  );
 }

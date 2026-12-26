@@ -5,8 +5,8 @@ import type { DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { createAuthClient } from 'better-auth/react';
 import {
   ArrowRight, ArrowUp, Bookmark, BookOpen, BriefcaseBusiness, Check, CircleHelp,
-  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Moon, Pencil, Plus,
-  Quote, RefreshCw, Sun, Trash2, X,
+  Copy, Download, Eye, FileCode2, FileText, History as HistoryIcon, Layers, LibraryBig, LogOut, Pencil, Plus,
+  Quote, RefreshCw, Trash2, X,
 } from 'lucide-react';
 import { buildLineDiff, latexToPlainText } from '@/lib/latex';
 import { DEFAULT_RESUME_STYLE, renderResumeLatex, structuredResumeToPlainText } from '@/lib/resume-document';
@@ -21,6 +21,7 @@ import { MarkdownAnswer } from './components/markdown';
 import { PdfPreview } from './components/pdf-preview';
 import type { PreviewTarget } from './components/pdf-preview';
 import { ResumePanel } from './components/resume-panel';
+import { ThemeToggle } from './components/theme-toggle';
 import { StudyPanel } from './components/study-panel';
 
 const authClient = createAuthClient();
@@ -70,7 +71,6 @@ const initialChats: ChatState = {
   notes: { documents: [], turns: [], decks: [], selectedDocIds: [], question: '' },
 };
 
-const THEME_KEY = 'docsamvaad:theme';
 const DRAFT_JD_KEY = 'docsamvaad:jd-draft';
 const TEX_SOURCE_KEY = 'docsamvaad:resume-tex';
 const TEX_NAME_KEY = 'docsamvaad:resume-tex-name';
@@ -199,7 +199,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   const [savedTurnId, setSavedTurnId] = useState<string | null>(null);
   const [renamingDocId, setRenamingDocId] = useState<string | null>(null);
   const [renameDocValue, setRenameDocValue] = useState('');
-  const [darkMode, setDarkMode] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const [collapseSources, setCollapseSources] = useState(false);
   const [showSources, setShowSources] = useState(false);
@@ -237,17 +236,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
   }, [activeChat?.question, subTab, showSources]);
   const chatMode = section === 'resume' || section === 'editor' || section === 'history' ? null : sections[section];
   const turnCount = activeChat?.turns.length ?? 0;
-
-  useEffect(() => {
-    try {
-      const savedTheme = localStorage.getItem(THEME_KEY);
-      const prefersDark = savedTheme ? savedTheme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-      setDarkMode(prefersDark);
-      document.documentElement.dataset.theme = prefersDark ? 'dark' : 'light';
-    } catch {
-      // Ignore storage access errors.
-    }
-  }, []);
 
   useEffect(() => {
     if (cvDraftsHydrated.current) return;
@@ -324,17 +312,6 @@ export function Workspace({ name, email }: { name: string; email: string }) {
     if (!el || !turnCount) return;
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [turnCount]);
-
-  function toggleTheme() {
-    const next = !darkMode;
-    setDarkMode(next);
-    document.documentElement.dataset.theme = next ? 'dark' : 'light';
-    try {
-      localStorage.setItem(THEME_KEY, next ? 'dark' : 'light');
-    } catch {
-      // Ignore storage access errors.
-    }
-  }
 
   function updateChat(key: ActiveChatSection, update: (previous: ChatState[ActiveChatSection]) => ChatState[ActiveChatSection]) {
     setChats((previous) => ({ ...previous, [key]: update(previous[key]) }));
@@ -901,15 +878,7 @@ export function Workspace({ name, email }: { name: string; email: string }) {
           })}
         </nav>
         <div className="account">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={darkMode ? 'Light mode' : 'Dark mode'}
-            onClick={toggleTheme}
-          >
-            {darkMode ? <Sun size={19} /> : <Moon size={19} />}
-          </button>
+          <ThemeToggle />
           <button type="button" className="avatar" aria-label="Account menu" popoverTarget="profile-menu" title={name}>
             {initials}
           </button>
