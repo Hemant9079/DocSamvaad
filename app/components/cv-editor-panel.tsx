@@ -406,26 +406,70 @@ export function CvEditorPanel({
 
   return (
     <section className="resume-studio editor-studio-card" aria-labelledby="cv-studio-heading">
-      <header className="work-heading">
-        <div className="editor-name">
+      <header className="editor-tools">
+        <div className="overleaf-mode-switch" role="tablist" aria-label="Editor or AI Assistant">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={leftTab === 'code'}
+            className={leftTab === 'code' ? 'ov-mode active' : 'ov-mode'}
+            onClick={() => { setPreviewOnly(false); setLeftTab('code'); }}
+          >
+            <FileCode2 size={16} /> Code
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={leftTab === 'agent'}
+            className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
+            onClick={() => { setPreviewOnly(false); setLeftTab('agent'); }}
+          >
+            <MessageSquare size={14} /> Assistant
+          </button>
+        </div>
+        <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
+          <Eye size={16} /> {previewOnly ? 'Back to editor' : 'Preview'}
+        </button>
+        <div className="editor-imports">
           <input
-            id="studio-file-name"
-            type="text"
-            className="studio-name-input"
-            aria-label="CV file name"
-            title={cvFileName || 'CV file name'}
-            maxLength={140}
-            placeholder="File name…"
-            value={cvFileName}
+            type="file"
+            accept="application/pdf,.pdf"
+            ref={pdfInput}
+            hidden
             onChange={(event) => {
-              onCvFileNameChange(event.target.value);
-              onSavedHistoryChange(false);
+              void handlePdfUpload(event.target.files?.[0]);
+              event.target.value = '';
             }}
           />
-          <label htmlFor="studio-file-name"><PencilLine size={18} /></label>
+          <input
+            type="file"
+            accept=".tex,text/plain"
+            ref={texInput}
+            hidden
+            onChange={(event) => {
+              void handleTexImport(event.target.files?.[0]);
+              event.target.value = '';
+            }}
+          />
+          <button type="button" className="sample inline-btn" disabled={analyzing} onClick={() => pdfInput.current?.click()}>
+            <Upload size={16} /> {analyzing ? 'Analyzing CV…' : 'Upload CV PDF'}
+          </button>
+          <button type="button" className="sample inline-btn" disabled={analyzing} onClick={() => texInput.current?.click()}>
+            <FileCode2 size={14} /> Import .tex
+          </button>
+          {(resumeName || resume.trim()) && (
+            <button
+              type="button"
+              className="sample inline-btn"
+              disabled={analyzing}
+              onClick={() => void convertSourceToLatex(resume, Boolean(resumeName), resumeName || 'Saved CV')}
+            >
+              <FileText size={14} /> Convert saved CV
+            </button>
+          )}
         </div>
         <div className="work-actions">
-          {dirty ? 'Recompile before reviewing changes' : historyControls}
+          {!dirty && historyControls}
           <button
             type="button"
             className="sample inline-btn"
@@ -472,51 +516,6 @@ export function CvEditorPanel({
               </button>
             </div>
           </details>
-        </div>
-      </header>
-      <div className="editor-tools">
-        <div className="editor-imports">
-          <input
-            type="file"
-            accept="application/pdf,.pdf"
-            ref={pdfInput}
-            hidden
-            onChange={(event) => {
-              void handlePdfUpload(event.target.files?.[0]);
-              event.target.value = '';
-            }}
-          />
-          <input
-            type="file"
-            accept=".tex,text/plain"
-            ref={texInput}
-            hidden
-            onChange={(event) => {
-              void handleTexImport(event.target.files?.[0]);
-              event.target.value = '';
-            }}
-          />
-          <button type="button" className="sample inline-btn" disabled={analyzing} onClick={() => pdfInput.current?.click()}>
-            <Upload size={16} /> {analyzing ? 'Analyzing CV…' : 'Upload CV PDF'}
-          </button>
-          <button type="button" className="sample inline-btn" disabled={analyzing} onClick={() => texInput.current?.click()}>
-            <FileCode2 size={14} /> Import .tex
-          </button>
-          {(resumeName || resume.trim()) && (
-            <button
-              type="button"
-              className="sample inline-btn"
-              disabled={analyzing}
-              onClick={() => void convertSourceToLatex(resume, Boolean(resumeName), resumeName || 'Saved CV')}
-            >
-              <FileText size={14} /> Convert saved CV
-            </button>
-          )}
-        </div>
-        <div className="editor-compile">
-          <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
-            <Eye size={16} /> {previewOnly ? 'Back to editor' : 'Preview'}
-          </button>
           <button
             type="button"
             className="overleaf-recompile-btn"
@@ -526,43 +525,69 @@ export function CvEditorPanel({
             <Play size={13} fill="currentColor" /> Recompile
           </button>
         </div>
-      </div>
-      {(error || notice) && (
+      </header>
+      {(error || notice || dirty) && (
         <div className="cv-studio-banners">
           {error && <p className="error" role="alert">{error}</p>}
           {notice && <p className="notice" role="status">{notice}</p>}
+          {dirty && <p className="notice">Recompile before reviewing changes</p>}
         </div>
       )}
       <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
         <div className="overleaf-left">
           <div className="overleaf-left-header">
-            <div className="overleaf-file-tab">
-              <FileCode2 size={17} />
-              <span id="cv-studio-heading">main.tex</span>
-              <span className={dirty ? 'tex-status dirty' : 'tex-status'}>
-                {dirty ? 'Recompile to save' : draft ? 'Up to date' : 'New'}
-              </span>
+            <div className="editor-document">
+              <div className="editor-name">
+                <input
+                  id="studio-file-name"
+                  type="text"
+                  className="studio-name-input"
+                  aria-label="CV file name"
+                  title={cvFileName || 'CV file name'}
+                  maxLength={140}
+                  placeholder="File name…"
+                  value={cvFileName}
+                  onChange={(event) => {
+                    onCvFileNameChange(event.target.value);
+                    onSavedHistoryChange(false);
+                  }}
+                />
+                <label htmlFor="studio-file-name"><PencilLine size={15} /></label>
+              </div>
+              <div className="overleaf-file-tab">
+                <FileCode2 size={17} />
+                <span id="cv-studio-heading">main.tex</span>
+                <span className={dirty ? 'tex-status dirty' : 'tex-status'}>
+                  {dirty ? 'Recompile to save' : draft ? 'Up to date' : 'New'}
+                </span>
+              </div>
             </div>
-            <div className="overleaf-mode-switch" role="tablist" aria-label="Editor or AI Assistant">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftTab === 'code'}
-                className={leftTab === 'code' ? 'ov-mode active' : 'ov-mode'}
-                onClick={() => setLeftTab('code')}
-              >
-                <FileCode2 size={16} /> Code
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={leftTab === 'agent'}
-                className={leftTab === 'agent' ? 'ov-mode active' : 'ov-mode'}
-                onClick={() => setLeftTab('agent')}
-              >
-                <MessageSquare size={14} /> Assistant
-              </button>
-            </div>
+            {leftTab === 'code' && (
+              <div className="overleaf-format-bar">
+                <button type="button" className="ov-tool-btn" title="Undo edit" disabled={!undoStack.length} onClick={handleUndoCode}>
+                  <Undo2 size={14} />
+                </button>
+                <button type="button" className="ov-tool-btn" title="Redo edit" disabled={!redoStack.length} onClick={handleRedoCode}>
+                  <Redo2 size={14} />
+                </button>
+                <span className="ov-sep" aria-hidden="true" />
+                <button type="button" className="ov-tool-btn" title="Bold selection (\\textbf)" onClick={() => wrapSelection('textbf')}>
+                  <Bold size={14} />
+                </button>
+                <button type="button" className="ov-tool-btn" title="Italic selection (\\textit)" onClick={() => wrapSelection('textit')}>
+                  <Italic size={14} />
+                </button>
+                <span className="ov-sep" aria-hidden="true" />
+                <label className="ov-color-label" title="Accent color">
+                  <span>Accent</span>
+                  <input
+                    type="color"
+                    value={style.accentColor}
+                    onChange={(event) => applyAccentColor(event.target.value)}
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           {leftTab === 'code' ? (
@@ -595,31 +620,6 @@ export function CvEditorPanel({
                   </div>
                 </div>
               )}
-              <div className="overleaf-format-bar">
-                <button type="button" className="ov-tool-btn" title="Undo edit" disabled={!undoStack.length} onClick={handleUndoCode}>
-                  <Undo2 size={14} />
-                </button>
-                <button type="button" className="ov-tool-btn" title="Redo edit" disabled={!redoStack.length} onClick={handleRedoCode}>
-                  <Redo2 size={14} />
-                </button>
-                <span className="ov-sep" aria-hidden="true" />
-                <button type="button" className="ov-tool-btn" title="Bold selection (\\textbf)" onClick={() => wrapSelection('textbf')}>
-                  <Bold size={14} />
-                </button>
-                <button type="button" className="ov-tool-btn" title="Italic selection (\\textit)" onClick={() => wrapSelection('textit')}>
-                  <Italic size={14} />
-                </button>
-                <span className="ov-sep" aria-hidden="true" />
-                <label className="ov-color-label" title="Accent color">
-                  <span>Accent</span>
-                  <input
-                    type="color"
-                    value={style.accentColor}
-                    onChange={(event) => applyAccentColor(event.target.value)}
-                  />
-                </label>
-              </div>
-
               <div className="overleaf-code-area">
                 <div className="overleaf-gutter" ref={gutterRef} aria-hidden="true">
                   {Array.from({ length: lineCount }, (_, idx) => (
