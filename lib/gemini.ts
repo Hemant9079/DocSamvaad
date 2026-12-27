@@ -1151,7 +1151,7 @@ export async function runResumeAssistant({
         break;
       }
     }
-    if (/\bcompact\b|\bfit\s+(?:on\s+)?1\s*page\b|\btighter\b/.test(lowerInst)) stylePatch.spacing = 'compact';
+    if (/\bcompact\b|\bfit\s+(?:on|into)\s+(?:1|one|a\s+single|single)\s*page\b|\b(?:one|single|1)\s*page\b|\btighter\b/.test(lowerInst)) stylePatch.spacing = 'compact';
     else if (/\bnormal\s+spacing\b|\bmore\s+space\b/.test(lowerInst)) stylePatch.spacing = 'normal';
     if (/\bsans\b/.test(lowerInst)) stylePatch.fontFamily = 'sans';
     else if (/\bserif\b/.test(lowerInst)) stylePatch.fontFamily = 'serif';
@@ -1318,7 +1318,7 @@ export async function runResumeAssistant({
               '- To highlight/bold important metrics, achievements, technologies, or keywords: emit `{ "type": "bold_phrases", "targetId": "S1.E0", "phrases": ["exact phrase 1", "exact phrase 2"] }`. Pick exact substrings present in the current bullets.',
               '- For new entries, use add_entry only with the exact title and facts the user supplied verbatim and the exact existing section heading. For spelling corrections ask for the exact old and new text if unclear.',
               '- Update exactly one named field with update_entry. Use update_bullet for individual bullet edits. Ask the user for missing facts.',
-              '- To remove an entry: `{ "type": "remove_entry", "targetId": "S1.E0", "entryTitle": "title" }`.',
+              '- To remove an entry by exact title or ordinal (e.g. "remove second certificate"): `{ "type": "remove_entry", "targetId": "S1.E0", "entryTitle": "title" }`.',
               '- To append explicitly supplied skills, preserve the entire current items string and append comma-separated new items to an existing category: `{ "type": "upsert_skill", "category": "DevOps", "items": "Docker, Jenkins" }`.',
               '- To update summary: `{ "type": "update_summary", "summary": "..." }`.',
               '- To reorder sections: `{ "type": "reorder_sections", "order": ["Skills", "Projects", ...] }`.',
@@ -1422,7 +1422,7 @@ export async function runResumeAssistant({
     const allowed: Record<string, RegExp> = {
       accentColor: /color|colour|accent|theme/i, linkColor: /link/i, fontFamily: /font|serif/i,
       fontSize: /font size|\d\s*pt/i, headerAlign: /header|align/i,
-      spacing: /spacing|compact|one page|1 page/i, pageSize: /page size|a4|letter/i,
+      spacing: /spacing|compact|tighter|one page|single page|1\s*page/i, pageSize: /page size|a4|letter/i,
     };
     if (Object.keys(stylePatch).some(k => !allowed[k]?.test(instruction)) || /\b(keep|preserve|don't|do not)\b/i.test(instruction)) return blocked();
   }

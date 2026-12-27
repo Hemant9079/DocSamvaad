@@ -711,7 +711,7 @@ small { color: var(--muted); font-size: 11px; }
 .overleaf-preview-sizer { position: relative; flex: none; margin: 0 auto; }
 .overleaf-preview-scale { position: relative; }
 .ov-page-break-line { position: absolute; left: 0; right: 0; border-top: 2px dashed #e17a2d; pointer-events: none; display: flex; justify-content: flex-end; }
-.ov-page-break-line span { margin-top: 4px; margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: #e17a2d; color: #fff; font-size: 11px; font-weight: 700; }
+.ov-page-break-line span { transform: translateY(calc(-100% - 4px)); margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: #e17a2d; color: #fff; font-size: 11px; font-weight: 700; box-shadow: 0 2px 8px #00000033; }
 .overleaf-empty-preview { margin: auto; max-width: 360px; padding: 28px; text-align: center; border-radius: 14px; background: #262b38; color: #dce2f4; display: grid; gap: 10px; justify-items: center; }
 .overleaf-empty-preview p { font-size: 13px; line-height: 1.5; color: #b7c0d8; }
 .overleaf-bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }

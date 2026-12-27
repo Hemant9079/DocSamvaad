@@ -179,13 +179,41 @@ export function numericFontSize(size: ResumeSize): number {
   return size === '9pt' ? 9 : size === '11pt' ? 11 : 10;
 }
 
+const BROKEN_SUFFIX_RE = /^(?:niques?|ques?|grated|grating|gration|mentation|tion|tions|ment|ments|ability|ization|formance|cation|cations|tecture|agement|rithm|rithms|covery|opment|mented|sioning|uration|lining|tering|toring|nologies|nology|tributed|pelines?|elines?|tinuous|tomated|tomation|egration|dation|erence|erences|tistics|encies|ency|ances?|ences?)$/;
+
+export function repairBrokenHyphens(text: string): string {
+  return text
+    .replace(/\u00ad[ \t]*\r?\n?[ \t]*/g, '')
+    .replace(/([a-z]{3,})-[ \t]*(?:\r?\n[ \t]*|[ \t]+)([a-z]{3,})\b/g, (whole, left: string, right: string) => {
+      if (BROKEN_SUFFIX_RE.test(right)) return left + right;
+      if (/^(?:based|driven|level|time|end|side|first|scale|ready|friendly|source|party|stack|agent|term|step|line|page|word|tier|node|cloud|native|first)$/.test(right)) {
+        return left + '-' + right;
+      }
+      return whole;
+    });
+}
+
 export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string): ResumeEntry {
   const isEducation = /education|academic/i.test(sectionHeading) || Boolean(entry.location && entry.subtitle);
   const isCert = /certif/i.test(sectionHeading);
 
+  let title = entry.title;
+  let location = entry.location?.trim() || undefined;
   let subtitle = entry.subtitle?.trim() || undefined;
   const links = entry.links ? [...entry.links] : [];
-  let bullets = [...entry.bullets];
+  let bullets = entry.bullets.map((b) => repairBrokenHyphens(b));
+
+  if (isEducation && !location) {
+    const splitMatch = title.match(/^(.+?\b(?:University|Institute|College|School|Academy|Polytechnic))\s+([A-Z][A-Za-z.\s-]{1,40},\s*[A-Z][A-Za-z.\s-]{1,40})$/);
+    if (splitMatch) {
+      title = splitMatch[1].trim();
+      location = splitMatch[2].trim();
+    }
+  }
+
+  if (subtitle) {
+    subtitle = repairBrokenHyphens(subtitle);
+  }
 
   if (subtitle && /^(certificate|credential|verify|github|live|demo)(\s*\|\s*(certificate|credential|verify|github|live|demo))*$/i.test(subtitle)) {
     for (const label of subtitle.split('|').map((s) => s.trim()).filter(Boolean)) {
@@ -208,6 +236,8 @@ export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string)
 
   return {
     ...entry,
+    title,
+    location,
     subtitle,
     links: links.length ? links : undefined,
     bullets,
@@ -1072,12 +1102,7 @@ export function extractTechStackPhrases(resume: StructuredResume, sectionFilter 
  */
 export function normalizeResumeLineBreaks(text: string) {
   // Join soft hyphens and common word fragments, keeping compound terms hyphenated.
-  return text.replace(/\u00ad[ \t]*\r?\n[ \t]*/g, '')
-    .replace(/([a-z]{3,})-[ \t]*\r?\n[ \t]*([a-z]+)\b/g, (_, left: string, right: string) => {
-      if (/^(?:grated|grating|gration|mentation|tion|tions|ment|ments|ability|ization|formance|cation|cations)$/.test(right)) return left + right;
-      if (/^(?:based|driven|level|time|end|side|first|scale|ready|friendly)$/.test(right)) return left + '-' + right;
-      return _;
-    });
+  return repairBrokenHyphens(text);
 }
 
 export function parseResumeTextFallback(

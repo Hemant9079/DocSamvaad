@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { checkedPatches, groundedExtraction, lockedBody } from '../lib/resume-accuracy.ts';
 import { extractStructuredResume, runResumeAssistant, tailorLatexResume } from '../lib/gemini.ts';
-import { parseResumeTextFallback } from '../lib/resume-document.ts';
+import { normalizeEntryLayout, parseResumeTextFallback, repairBrokenHyphens } from '../lib/resume-document.ts';
 
 const source = [
   'Asha Rao', 'asha@example.org', 'Professional Summary', 'Developer building tools',
@@ -174,5 +174,78 @@ describe('Resume accuracy', () => {
     assert.ok(add('Java, SQL, Python'));
     assert.ok(!add('Python'));
     assert.ok(!add('Java, SQL, Python, AWS'));
+  });
+  it('supports ordinal entry removal combined with fit into single page', async () => {
+    const withCerts = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'CERTIFICATIONS',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'Cert One', date: '2025', bullets: [] },
+            { title: 'Cert Two', date: '2025', bullets: [] },
+            { title: 'Cert Three', date: '2025', bullets: [] },
+          ],
+        },
+      ],
+    };
+    const certSectionIdx = withCerts.sections.length - 1;
+    replies.push({
+      reply: 'Removed the second certificate and tightened spacing to fit on one page.',
+      changes: ['Removed Cert Two', 'Set spacing to compact'],
+      ops: [{ type: 'remove_entry', targetId: `S${certSectionIdx}.E1`, entryTitle: 'Cert Two' }],
+      stylePatch: { spacing: 'compact' },
+    });
+    const result = await runResumeAssistant({
+      instruction: 'remove second certificate and fit into single page',
+      resumeData: withCerts,
+      activeSection: 'resume',
+      messages: [],
+    });
+    const certs = result.updatedResume?.sections[certSectionIdx];
+    assert.ok(certs && certs.kind === 'entries');
+    assert.deepEqual(certs.entries.map((e) => e.title), ['Cert One', 'Cert Three']);
+    assert.deepEqual(result.stylePatch, { spacing: 'compact' });
+    // Reject mismatched ordinal index.
+    assert.equal(
+      checkedPatches(withCerts, [{ type: 'remove_entry', targetId: `S${certSectionIdx}.E0`, entryTitle: 'Cert One' }], 'remove second certificate'),
+      undefined,
+    );
+  });
+  it('repairs inline broken hyphens and splits jammed Education locations', () => {
+    assert.equal(
+      repairBrokenHyphens('Solved greedy tech- niques and location- based delivery in full- stack apps.'),
+      'Solved greedy techniques and location-based delivery in full-stack apps.',
+    );
+    const edu = normalizeEntryLayout({
+      title: 'Lovely Professional University Phagwara, Punjab',
+      subtitle: 'Bachelor of Technology - Computer Science; CGPA: 7.12',
+      date: 'Aug 2023 – Present',
+      bullets: [],
+    }, 'EDUCATION');
+    assert.equal(edu.title, 'Lovely Professional University');
+    assert.equal(edu.location, 'Phagwara, Punjab');
+
+    const school = normalizeEntryLayout({
+      title: 'Tagore Public Sr. Sec. School Churu, Rajasthan',
+      subtitle: 'Intermediate; PCM; Percentage: 84%',
+      date: 'Mar 2021 – May 2022',
+      bullets: ['Practiced greedy tech- niques.'],
+    }, 'EDUCATION');
+    assert.equal(school.title, 'Tagore Public Sr. Sec. School');
+    assert.equal(school.location, 'Churu, Rajasthan');
+    assert.match(school.subtitle ?? '', /techniques/);
+
+    // Already-split education entries remain untouched.
+    const untouched = normalizeEntryLayout({
+      title: 'Example University',
+      location: 'Austin, Texas',
+      subtitle: 'BSc',
+      bullets: [],
+    }, 'EDUCATION');
+    assert.equal(untouched.title, 'Example University');
+    assert.equal(untouched.location, 'Austin, Texas');
   });
 });

@@ -173,6 +173,31 @@ function safeRewrite(before: string, after: string) {
   return numbers(before) === numbers(after) && marks(before) === marks(after);
 }
 
+function matchOrdinalRemoval(
+  request: string,
+  sectionHeading: string,
+  entryCount: number,
+  entryIndex: number,
+): boolean {
+  if (/\bbullets?\b/i.test(request)) return false;
+  const trimmed = request.trim();
+  const match = trimmed.match(
+    /^(?:please\s+)?(?:remove|delete)\s+(?:the\s+)?(first|second|third|fourth|fifth|last|\d+)(?:st|nd|rd|th)?\s+(certificate|certification|project|experience|training|entry|education|award|achievement|internship)s?(?=$|[.!?,]|\s+and\s+)/i,
+  );
+  if (!match) return false;
+  const rawOrd = match[1].toLowerCase();
+  const noun = match[2].toLowerCase();
+  const heading = sectionHeading.toLowerCase();
+  const nounMatches = noun === 'entry'
+    || (noun === 'certificate' || noun === 'certification' ? /certif/.test(heading) : heading.includes(noun));
+  if (!nounMatches) return false;
+  const map: Record<string, number> = { first: 0, second: 1, third: 2, fourth: 3, fifth: 4 };
+  const idx = rawOrd === 'last'
+    ? entryCount - 1
+    : (rawOrd in map ? map[rawOrd] : Number(rawOrd) - 1);
+  return Number.isInteger(idx) && idx === entryIndex;
+}
+
 export function checkedPatches(base: StructuredResume, ops: ResumePatchOp[], request: string) {
   if (!ops.length || /\b(?:do not|don't|never|avoid|without changing)\b/i.test(request)) return;
   const ids = new Set<string>();
@@ -196,15 +221,17 @@ export function checkedPatches(base: StructuredResume, ops: ResumePatchOp[], req
       const text = m[4] ? entry.techStack : m[3] ? entry.bullets[+m[3]] : undefined;
       if ((m[3] || m[4]) && !text) return;
       const named = contains(request, entry.title);
+      const ordinalRemove = op.type === 'remove_entry' && !text && ops.length === 1
+        && matchOrdinalRemoval(request, section.heading, section.entries.length, +m[2]);
       if (namedEntries.length && !namedEntries.includes(entry)) return;
       if (namedEntries.length > 1 && !general && !request.includes(op.targetId!)) return;
-      if (!named && section.entries.length > 1 && !general && !request.includes(op.targetId!) &&
+      if (!named && !ordinalRemove && section.entries.length > 1 && !general && !request.includes(op.targetId!) &&
           !request.match(/"([^"]+)"/)) return;
       const scope = tokens(section.heading).some(t => contains(request, t) || contains(request, t.replace(/s$/, '')));
       const quoted = text && request.match(/"([^"]+)"/)?.[1];
       if (quoted && !text?.includes(quoted)) return;
       if (!named && !quoted && base.summary && contains(request,'summary') && !scope) return;
-      if (!named && !scope && !quoted && !general && !request.includes(op.targetId!)) return;
+      if (!named && !ordinalRemove && !scope && !quoted && !general && !request.includes(op.targetId!)) return;
       if (op.type === 'bold_phrases') {
         if (!/\b(?:bold|highlight|emphasize)\b/i.test(request) || !Array.isArray(op.phrases) ||
             !op.phrases.every(p => typeof p === 'string' && contains(request,p))) return;
@@ -214,9 +241,13 @@ export function checkedPatches(base: StructuredResume, ops: ResumePatchOp[], req
         const ordinal = request.match(/\b(first|second|third|fourth|fifth|\d+)(?:st|nd|rd|th)?\s+bullet\b/i);
         if (ordinal && +m[3] !== (Number(ordinal[1]) || ['','first','second','third','fourth','fifth'].indexOf(ordinal[1].toLowerCase())) - 1) return;
       } else if (op.type === 'remove_entry') {
-        if (text || !named || ops.length !== 1) return;
-        const target = request.trim().replace(/^(?:please )?(?:remove|delete) (?:the )?(?:(?:project|experience|entry) (?:at |for )?)?/i, '');
-        if (target === request.trim() || target.replace(/[.!]$/, '').toLowerCase() !== entry.title.toLowerCase()) return;
+        if (text || ops.length !== 1) return;
+        if (!ordinalRemove) {
+          if (!named) return;
+          const strippedTrailing = request.trim().replace(/\s+and\s+(?:fit|make|compact|adjust|download|export|save)\b.*$/i, '');
+          const target = strippedTrailing.replace(/^(?:please )?(?:remove|delete) (?:the )?(?:(?:project|experience|certificate|certification|training|entry) (?:at |for )?)?/i, '');
+          if (target === strippedTrailing || target.replace(/[.!]$/, '').toLowerCase() !== entry.title.toLowerCase()) return;
+        }
       } else {
         if (text || !named || !/\b(?:change|update|correct|set)\b/i.test(request)) return;
         const fields = (['title','subtitle','location','date','techStack','bullets'] as const).filter(k => op[k] !== undefined);
