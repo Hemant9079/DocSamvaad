@@ -796,7 +796,7 @@ export function ResumePanel({
   );
 
   return (
-    <section className="matcher-studio-card resume-studio" aria-labelledby="matcher-heading" data-tab={leftTab}>
+    <section className="matcher-studio-card resume-studio" aria-label="Resume matcher" data-tab={leftTab}>
       <input
         type="file"
         accept="application/pdf,.pdf"
@@ -817,37 +817,7 @@ export function ResumePanel({
           event.target.value = '';
         }}
       />
-      <header className="work-heading">
-        <h1 id="matcher-heading">Resume matcher</h1>
-        {match?.percent !== null && match?.percent !== undefined && (
-          <span className="ov-page-pill match-pill">
-            {tailored?.afterPercent !== null && tailored?.afterPercent !== undefined
-              ? `${match.percent}% → ${tailored.afterPercent}%`
-              : `${match.percent}% match`}
-          </span>
-        )}
-        {texSource && !match && <span className="ov-page-pill">Exact .tex locked</span>}
-        <div className="work-actions">
-          {tailored && (
-            <input
-              id="cv-file-name"
-              type="text"
-              className="studio-name-input"
-              aria-label="CV file name"
-              title={cvFileName || 'CV file name'}
-              maxLength={140}
-              placeholder="File name…"
-              value={cvFileName}
-              onChange={(event) => {
-                setCvFileName(event.target.value);
-                setSavedHistory(false);
-              }}
-            />
-          )}
-          {texDirty ? 'Recompile before reviewing changes' : historyControls}
-        </div>
-      </header>
-      <div className="matcher-toolbar">
+      <header className="matcher-toolbar">
         <div className="overleaf-mode-switch" role="tablist" aria-label="Resume matcher panel">
           <button
             type="button"
@@ -888,11 +858,53 @@ export function ResumePanel({
             <MessageSquare size={16} /> Assistant
           </button>
         </div>
+        {match?.percent !== null && match?.percent !== undefined && (
+          <span className="ov-page-pill match-pill">
+            {tailored?.afterPercent !== null && tailored?.afterPercent !== undefined
+              ? `${match.percent}% → ${tailored.afterPercent}%`
+              : `${match.percent}% match`}
+          </span>
+        )}
+        {texSource && !match && <span className="ov-page-pill">Exact .tex locked</span>}
         {!editingInputs && imports}
-        <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
-          <Eye size={16} /> {previewOnly ? 'Back to matcher' : 'Preview'}
-        </button>
-      </div>
+        <div className="matcher-actions">
+          <div className="work-actions">
+            {tailored && (
+              <input
+                id="cv-file-name"
+                type="text"
+                className="studio-name-input"
+                aria-label="CV file name"
+                title={cvFileName || 'CV file name'}
+                maxLength={140}
+                placeholder="File name…"
+                value={cvFileName}
+                onChange={(event) => {
+                  setCvFileName(event.target.value);
+                  setSavedHistory(false);
+                }}
+              />
+            )}
+            {texDirty ? 'Recompile before reviewing changes' : historyControls}
+            <button type="button" className="sample preview-toggle" aria-pressed={previewOnly} onClick={() => setPreviewOnly(!previewOnly)}>
+              <Eye size={16} /> {previewOnly ? 'Back to matcher' : 'Preview'}
+            </button>
+          </div>
+          <div className="matcher-run">
+            <button
+              type="button"
+              className="ov-bar-btn"
+              disabled={!canCompare || loading || reviewing}
+              onClick={() => void runAiReview()}
+            >
+              <FileText size={17} /> {reviewing ? 'Reviewing…' : 'AI review'}
+            </button>
+            <button type="button" className="primary" disabled={!canCompare || loading} onClick={runCompare}>
+              Compare <ArrowRight size={17} />
+            </button>
+          </div>
+        </div>
+      </header>
       {tailorError && <p role="alert" className="error">{tailorError}</p>}
       <div className={previewOnly ? 'overleaf-split preview-only' : 'overleaf-split'}>
         <div className="overleaf-left">
@@ -1423,25 +1435,12 @@ export function ResumePanel({
           )}
         />
       </div>
-      <footer className="matcher-run">
-        {editingInputs && (
-          <p className="matcher-hint">
-            <ShieldCheck size={19} />
-            <span>Compare checks skills in your browser. AI review sends your resume and job description to Gemini for detailed feedback.</span>
-          </p>
-        )}
-        <button
-          type="button"
-          className="ov-bar-btn"
-          disabled={!canCompare || loading || reviewing}
-          onClick={() => void runAiReview()}
-        >
-          <FileText size={17} /> {reviewing ? 'Reviewing…' : 'AI review'}
-        </button>
-        <button type="button" className="primary" disabled={!canCompare || loading} onClick={runCompare}>
-          Compare <ArrowRight size={17} />
-        </button>
-      </footer>
+      {editingInputs && (
+        <p className="matcher-hint">
+          <ShieldCheck size={19} />
+          <span>Compare checks skills in your browser. AI review sends your resume and job description to Gemini for detailed feedback.</span>
+        </p>
+      )}
     </section>
   );
 }
