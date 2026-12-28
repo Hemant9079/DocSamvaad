@@ -1,8 +1,9 @@
 .shell[data-workspace="editor"] .main-content { max-width: 1760px; padding: 16px clamp(16px, 3vw, 52px); }
-.editor-studio-card { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1; }
+.editor-studio-card { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; flex: 1; }
 .editor-tools, .editor-imports, .editor-document, .editor-name { display: flex; align-items: center; gap: 8px; }
-.editor-tools, .editor-imports { flex-wrap: wrap; }
-.editor-tools .work-actions { gap: inherit; }
+.editor-tools, .editor-imports { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.editor-tools .work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: inherit; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.editor-tools .cv-version-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .editor-tools .overleaf-mode-switch { width: auto; padding: 0; gap: 4px; background: none; }
 .editor-tools .ov-mode { padding: 9px 16px; gap: 8px; font-size: 14px; }
 .shell .editor-tools .ov-mode.active { background: var(--primary); color: var(--surface-input); }

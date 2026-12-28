@@ -1371,6 +1371,10 @@ export function ResumePanel({
                 busy={assistantBusy || texDirty}
                 hasCv={Boolean(tailored || resume.trim() || texSource.trim())}
                 ragEnabled={ragEnabled}
+                cvContext={tailored?.resumeData ? {
+                  sections: tailored.resumeData.sections.map((s) => s.heading).slice(0, 10),
+                  entries: tailored.resumeData.sections.flatMap((s) => (s.kind === 'entries' ? s.entries.map((e) => e.title) : [])).slice(0, 12),
+                } : undefined}
                 onToggleRag={onToggleRag}
                 onSend={onAssistantSend}
                 onClear={onAssistantClear}

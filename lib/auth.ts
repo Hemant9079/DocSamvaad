@@ -42,7 +42,21 @@ export function auth() {
   return instance ??= createAuth();
 }
 
+function isTransientDbError(error: unknown): boolean {
+  const message = error instanceof Error ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ''}` : '';
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+  return /connection terminated|timeout expired|econnreset|etimedout|eai_again|socket hang up/i.test(message)
+    || /^(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|57P01|08006|08003)$/.test(code);
+}
+
 export async function getUser(headers: Headers) {
-  const session = await auth().api.getSession({ headers });
-  return session?.user;
+  try {
+    const session = await auth().api.getSession({ headers });
+    return session?.user;
+  } catch (error) {
+    if (!isTransientDbError(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const session = await auth().api.getSession({ headers });
+    return session?.user;
+  }
 }

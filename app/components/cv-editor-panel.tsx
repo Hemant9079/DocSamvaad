@@ -655,6 +655,10 @@ export function CvEditorPanel({
                 busy={assistantBusy || dirty}
                 hasCv={Boolean(tailored || draft.trim() || resume.trim())}
                 ragEnabled={ragEnabled}
+                cvContext={tailored?.resumeData ? {
+                  sections: tailored.resumeData.sections.map((s) => s.heading).slice(0, 10),
+                  entries: tailored.resumeData.sections.flatMap((s) => (s.kind === 'entries' ? s.entries.map((e) => e.title) : [])).slice(0, 12),
+                } : undefined}
                 onToggleRag={onToggleRag}
                 onSend={onAssistantSend}
                 onClear={onAssistantClear}

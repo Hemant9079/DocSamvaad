@@ -13,7 +13,7 @@ import { searchAllDocuments, searchSavedHistory } from '@/lib/workspace-db';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
-const RAG_INTENT_RE = /\b(pdf|notes?|docs?|document|report|certificate|handbook|faq|history|saved|previous|older|search|find|lookup|look\s+up|from\s+my|based\s+on|pull\s+from|copy\s+from|what\s+does|according\s+to)\b/i;
+const RAG_INTENT_RE = /\b(pdf|notes?|docs?|document|report|certificate|handbook|faq|history|saved|previous|older|uploaded|attached|notebook|library|search|find|lookup|look\s+up|from\s+my|based\s+on|pull\s+from|copy\s+from|what\s+does|according\s+to)\b/i;
 
 async function loadSavedResumePdf(userId: string): Promise<Buffer | undefined> {
   const result = await database().query<{ pdf: Buffer }>(

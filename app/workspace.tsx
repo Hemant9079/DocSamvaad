@@ -694,7 +694,6 @@ export function Workspace({
     setCvStyle(step.target.style);
     setCvFileName(step.target.cvFileName);
     setSavedHistory(false);
-    setSavedHistory(false);
     setAssistantMessages(msgs => [...msgs, {
       id: crypto.randomUUID(), role:'assistant', text: direction === 'undo' ? 'Undid the last CV change.' : 'Restored the CV change.',
     }]);

@@ -22,10 +22,18 @@ function normalizeDatabaseUrl(raw: string): string {
 export function database() {
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) throw new Error('DATABASE_URL is required.');
-  globalDatabase.docSamvaadPool ??= new pg.Pool({
-    connectionString: normalizeDatabaseUrl(connectionString),
-    max: 5,
-    connectionTimeoutMillis: 5000,
-  });
+  if (!globalDatabase.docSamvaadPool) {
+    const pool = new pg.Pool({
+      connectionString: normalizeDatabaseUrl(connectionString),
+      max: 5,
+      connectionTimeoutMillis: 12_000,
+      idleTimeoutMillis: 20_000,
+      keepAlive: true,
+    });
+    pool.on('error', (error) => {
+      console.warn('Database idle client error', error.message);
+    });
+    globalDatabase.docSamvaadPool = pool;
+  }
   return globalDatabase.docSamvaadPool;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { checkedPatches, groundedExtraction, lockedBody } from '../lib/resume-accuracy.ts';
-import { extractStructuredResume, runResumeAssistant, tailorLatexResume } from '../lib/gemini.ts';
+import { extractStructuredResume, runResumeAssistant, suggestAssistantPrompt, tailorLatexResume } from '../lib/gemini.ts';
 import { normalizeEntryLayout, parseResumeTextFallback, repairBrokenHyphens } from '../lib/resume-document.ts';
 
 const source = [
@@ -247,5 +247,361 @@ describe('Resume accuracy', () => {
     }, 'EDUCATION');
     assert.equal(untouched.title, 'Example University');
     assert.equal(untouched.location, 'Austin, Texas');
+  });
+  it('highlights key points of projects via fast-path and validates bold_phrases against CV text', async () => {
+    const projectCv = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'PROJECTS',
+          kind: 'entries' as const,
+          entries: [
+            {
+              title: 'Online-Grocery-Store',
+              bullets: ['Built e-commerce store with React and Razorpay checkout supporting 100% uptime.'],
+              techStack: 'Tech Stack: React, TypeScript',
+            },
+          ],
+        },
+      ],
+    };
+    const fast = await runResumeAssistant({
+      instruction: 'high light key points of projects',
+      resumeData: projectCv,
+      activeSection: 'editor',
+      messages: [],
+    });
+    assert.equal(inputs.length, 0);
+    const projSec = fast.updatedResume?.sections.at(-1);
+    assert.ok(projSec && projSec.kind === 'entries');
+    assert.match(projSec.entries[0].bullets[0], /\*\*React\*\*/);
+    assert.match(projSec.entries[0].bullets[0], /\*\*Razorpay\*\*/);
+
+    const fastTypo = await runResumeAssistant({
+      instruction: 'high light key poiny in my project section',
+      resumeData: projectCv,
+      activeSection: 'editor',
+      messages: [],
+    });
+    assert.equal(inputs.length, 0);
+    assert.ok(fastTypo.updatedResume);
+
+    // Valid bold_phrases from CV text (not repeated in prompt) passes; fabricated phrase fails.
+    const projIdx = projectCv.sections.length - 1;
+    assert.ok(checkedPatches(
+      projectCv,
+      [{ type: 'bold_phrases', targetId: `S${projIdx}.E0`, phrases: ['e-commerce store'] }],
+      'high light key points of projects',
+    ));
+    assert.ok(checkedPatches(
+      projectCv,
+      [{ type: 'bold_phrases', sectionHeading: 'Projects', phrases: ['Razorpay checkout'] }],
+      'highlight key points of projects',
+    ));
+    assert.equal(
+      checkedPatches(
+        projectCv,
+        [{ type: 'bold_phrases', targetId: `S${projIdx}.E0`, phrases: ['Kubernetes cluster'] }],
+        'high light key points of projects',
+      ),
+      undefined,
+    );
+
+    // Partial already-bolded entries still succeed when all ops are bold_phrases; "Projects section" resolves.
+    const twoProjects = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'PROJECTS',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'Alpha', bullets: ['Built **React** app with cart management.'] },
+            { title: 'Beta', bullets: ['Built API with Redis caching.'] },
+          ],
+        },
+      ],
+    };
+    const twoIdx = twoProjects.sections.length - 1;
+    const partialBold = checkedPatches(
+      twoProjects,
+      [
+        { type: 'bold_phrases', targetId: `S${twoIdx}.E0`, phrases: ['React'] }, // already bold
+        { type: 'bold_phrases', targetId: `S${twoIdx}.E1`, phrases: ['Redis caching'] }, // newly bold
+      ],
+      'high light key poiny in my project section',
+    );
+    assert.ok(partialBold);
+    const secHeadingRes = checkedPatches(
+      twoProjects,
+      [{ type: 'bold_phrases', sectionHeading: 'Projects section', phrases: ['cart management'] }],
+      'high light key poiny in my project section',
+    );
+    assert.ok(secHeadingRes);
+    // All-already-bold reports bold_already_applied instead of generic rejection.
+    let reason = '';
+    const alreadyDone = checkedPatches(
+      twoProjects,
+      [{ type: 'bold_phrases', targetId: `S${twoIdx}.E0`, phrases: ['React'] }],
+      'highlight key points in my project section',
+      [],
+      (r) => { reason = r; },
+    );
+    assert.equal(alreadyDone, undefined);
+    assert.equal(reason, 'bold_already_applied');
+    // Bold-only update_bullet succeeds on highlight request; adding claims or stripping bold stays blocked.
+    assert.ok(checkedPatches(
+      twoProjects,
+      [{ type: 'update_bullet', targetId: `S${twoIdx}.E0.B0`, text: 'Built **React** app with **cart management**.' }],
+      'high light key poiny in my project section',
+    ));
+    assert.equal(checkedPatches(
+      twoProjects,
+      [{ type: 'update_bullet', targetId: `S${twoIdx}.E0.B0`, text: 'Built React app with **cart management**.' }],
+      'high light key poiny in my project section',
+    ), undefined);
+  });
+  it('allows RAG-grounded edits from retrievedSources while still blocking ungrounded or JD-only facts', async () => {
+    const ragSources = [
+      {
+        kind: 'pdf' as const,
+        label: 'cert.pdf · p.1',
+        excerpt: 'Completed Cloud Workshop at Sky Labs in May 2026 covering Terraform and Ansible.',
+      },
+    ];
+    replies.push({
+      reply: 'Added Cloud Workshop from cert.pdf · p.1.',
+      changes: ['Added Cloud Workshop'],
+      ops: [{
+        type: 'add_entry',
+        sectionHeading: 'Professional Experience',
+        entry: { title: 'Cloud Workshop', subtitle: 'Sky Labs', date: 'May 2026', bullets: [] },
+      }],
+    });
+    const ok = await runResumeAssistant({
+      instruction: 'Add my Cloud Workshop to professional experience from my notes pdf',
+      resumeData: base,
+      jobDescription: 'Requires Kubernetes and Rust',
+      activeSection: 'editor',
+      messages: [],
+      ragSources,
+    });
+    assert.match(inputs[0], /RAG GROUNDING RULE/);
+    assert.ok(ok.updatedResume);
+
+    assert.ok(checkedPatches(
+      base,
+      [{ type: 'upsert_skill', category: 'Languages', items: 'Java, SQL, Terraform' }],
+      'Add Terraform from my PDF to skills',
+      ragSources,
+    ));
+    // JD-only or hallucinated facts remain blocked even when RAG is active.
+    assert.equal(
+      checkedPatches(
+        base,
+        [{ type: 'upsert_skill', category: 'Languages', items: 'Java, SQL, Kubernetes' }],
+        'Add skills from my PDF',
+        ragSources,
+      ),
+      undefined,
+    );
+  });
+  it('strips duplicate Tech Stack prefixes and fixes broken -ing wraps without merging compounds', () => {
+    const normalized = normalizeEntryLayout({
+      title: 'Online-Grocery-Store',
+      bullets: ['Added product brows- ing with self-healing and problem-solving workflows.'],
+      techStack: '**Tech Stack:** Tech Stack: React, TypeScript',
+    }, 'PROJECTS');
+    assert.equal(normalized.techStack, 'React, TypeScript');
+    assert.equal(
+      normalized.bullets[0],
+      'Added product browsing with self-healing and problem-solving workflows.',
+    );
+    assert.equal(
+      repairBrokenHyphens('well- being decision- making self- healing brows- ing develop- ing'),
+      'well- being decision- making self- healing browsing developing',
+    );
+  });
+  it('returns clean suffix completions for assistant prompt autocomplete', async () => {
+    assert.equal(await suggestAssistantPrompt({ prefix: 'h' }), '');
+    assert.equal(inputs.length, 0);
+
+    // Strips duplicated prefix if Gemini echoes the partial command.
+    replies.push({});
+    globalThis.fetch = async (_, init) => {
+      inputs.push(String(init?.body));
+      return Response.json({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Highlight key points in my Projects section' }] } }],
+      });
+    };
+    const suffix = await suggestAssistantPrompt({
+      prefix: 'Highlight key',
+      sections: ['PROJECTS'],
+      entries: ['Ledger'],
+    });
+    assert.equal(suffix, ' points in my Projects section');
+    assert.match(inputs[0], /PROJECTS/);
+    assert.match(inputs[0], /Ledger/);
+  });
+  it('understands ordinal targets, informal grammar, typos, and normalized dates without allowing ungrounded values', () => {
+    const cv = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'PROJECTS',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'Online-Grocery-Store', date: 'Jan 2026 – Feb 2026', bullets: ['Built store.'] },
+            { title: 'Ledger', date: 'Jul 2026 – Aug 2026', bullets: ['Built agent.'] },
+            { title: 'DocSamvaad', date: 'Dec 2026', bullets: ['Built RAG workspace.'] },
+          ],
+        },
+      ],
+    };
+    const pIdx = cv.sections.length - 1;
+
+    // Exact phrase from user screenshot: ordinal + informal "like" + lowercase + ASCII hyphen.
+    const updated = checkedPatches(
+      cv,
+      [{ type: 'update_entry', targetId: `S${pIdx}.E2`, entryTitle: 'DocSamvaad', date: 'Dec 2026 – Jan 2027' }],
+      'in my third project update date like dec 2026 - jan 2027',
+    );
+    const sec = updated?.sections[pIdx];
+    assert.ok(sec && sec.kind === 'entries');
+    assert.equal(sec.entries[2].date, 'Dec 2026 – Jan 2027');
+
+    // "to" range phrasing with typo verb ("chage") also works.
+    assert.ok(checkedPatches(
+      cv,
+      [{ type: 'update_entry', targetId: `S${pIdx}.E1`, entryTitle: 'Ledger', date: 'Jan 2025 – Mar 2025' }],
+      'in my 2nd project chage date to jan 2025 to mar 2025',
+    ));
+
+    // Wrong ordinal target or ungrounded date must still be rejected.
+    assert.equal(
+      checkedPatches(
+        cv,
+        [{ type: 'update_entry', targetId: `S${pIdx}.E0`, entryTitle: 'Online-Grocery-Store', date: 'Dec 2026 – Jan 2027' }],
+        'in my third project update date like dec 2026 - jan 2027',
+      ),
+      undefined,
+    );
+    assert.equal(
+      checkedPatches(
+        cv,
+        [{ type: 'update_entry', targetId: `S${pIdx}.E2`, entryTitle: 'DocSamvaad', date: 'Dec 2028 – Jan 2029' }],
+        'in my third project update date like dec 2026 - jan 2027',
+      ),
+      undefined,
+    );
+
+    // Typoed skill addition ("ad ... in skil").
+    assert.ok(checkedPatches(
+      cv,
+      [{ type: 'upsert_skill', category: 'Languages', items: 'Java, SQL, Python' }],
+      'pls ad python in skil',
+    ));
+
+    // Unchanged extra fields or full month names on update_entry must still succeed without wiping other fields.
+    const withExtraFields = checkedPatches(
+      cv,
+      [{
+        type: 'update_entry',
+        targetId: `S${pIdx}.E2`,
+        entryTitle: 'DocSamvaad',
+        title: 'DocSamvaad',
+        subtitle: '',
+        bullets: [],
+        date: 'December 2026 – January 2027',
+      }],
+      'in my third project update date like dec 2026 - jan 2027',
+    );
+    const extraSec = withExtraFields?.sections[pIdx];
+    assert.ok(extraSec && extraSec.kind === 'entries');
+    assert.equal(extraSec.entries[2].date, 'December 2026 – January 2027');
+    assert.deepEqual(extraSec.entries[2].bullets, ['Built RAG workspace.']);
+  });
+  it('updates ordinal project dates via the 0ms fast-path even with informal phrasing', async () => {
+    const cv = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'PROJECTS',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'Online-Grocery-Store', date: 'Jan 2026 – Feb 2026', bullets: ['Built store.'] },
+            { title: 'Ledger', date: 'Jul 2026 – Aug 2026', bullets: ['Built agent.'] },
+            { title: 'DocSamvaad', date: 'Dec 2026', bullets: ['Built RAG workspace.'] },
+          ],
+        },
+      ],
+    };
+    const res = await runResumeAssistant({
+      instruction: 'in my third project update date like dec 2026 - jan 2027',
+      resumeData: cv,
+      activeSection: 'editor',
+      messages: [],
+    });
+    assert.equal(inputs.length, 0);
+    const sec = res.updatedResume?.sections.at(-1);
+    assert.ok(sec && sec.kind === 'entries');
+    assert.equal(sec.entries[2].date, 'Dec 2026 – Jan 2027');
+    assert.equal(sec.entries[0].date, 'Jan 2026 – Feb 2026');
+  });
+  it('adds grammar-polished bullets to existing entries across multi-turn follow-ups while blocking invented metrics', async () => {
+    const cv = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'PROJECTS',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'Online-Grocery-Store', bullets: ['Built store.'] },
+            { title: 'Ledger', bullets: ['Built agent.'] },
+            { title: 'DocSamvaad', bullets: ['Built RAG workspace.'] },
+          ],
+        },
+      ],
+    };
+    const pIdx = cv.sections.length - 1;
+    replies.push({
+      reply: 'Added a polished bullet describing your AI agent to DocSamvaad.',
+      changes: ['Added AI agent bullet to DocSamvaad'],
+      ops: [{
+        type: 'add_bullet',
+        targetId: `S${pIdx}.E2`,
+        text: 'Integrated an AI agent to assist users and improve the overall experience.',
+      }],
+    });
+    const res = await runResumeAssistant({
+      instruction: 'ther i use agent that help user for better experence , first make correct with grammeer , then you add something likr this',
+      resumeData: cv,
+      activeSection: 'editor',
+      messages: [
+        { role: 'user', text: 'add one point in my third project , analyse you and suggest me what should i add' },
+        { role: 'assistant', text: 'Please supply the specific point you would like to add to your third project.' },
+      ],
+    });
+    const proj = res.updatedResume?.sections[pIdx];
+    assert.ok(proj && proj.kind === 'entries');
+    assert.equal(proj.entries[2].bullets.length, 2);
+    assert.match(proj.entries[2].bullets[1], /Integrated an AI agent/);
+
+    // Fabricated metrics/percentages must still be rejected.
+    let reason = '';
+    const rejected = checkedPatches(
+      cv,
+      [{ type: 'add_bullet', targetId: `S${pIdx}.E2`, text: 'Integrated an AI agent that improved user experience by 45%.' }],
+      'ther i use agent that help user for better experence, fix grammar and add',
+      [],
+      (r) => { reason = r; },
+      ['add one point in my third project'],
+    );
+    assert.equal(rejected, undefined);
+    assert.equal(reason, 'add_bullet_invented_number');
   });
 });

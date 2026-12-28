@@ -180,12 +180,21 @@ export function numericFontSize(size: ResumeSize): number {
 }
 
 const BROKEN_SUFFIX_RE = /^(?:niques?|ques?|grated|grating|gration|mentation|tion|tions|ment|ments|ability|ization|formance|cation|cations|tecture|agement|rithm|rithms|covery|opment|mented|sioning|uration|lining|tering|toring|nologies|nology|tributed|pelines?|elines?|tinuous|tomated|tomation|egration|dation|erence|erences|tistics|encies|ency|ances?|ences?)$/;
+const BROKEN_ING_STEM_RE = /(?:brows|develop|debugg|monitor|optimiz|manag|configur|deploy|process|index|scrap|search|render|stream|pars|validat|updat|generat|format|highlight|tailor|architect|provision|automat|integrat|orchestrat|schedul|comput|fetch|achiev|improv|enhanc|increas|reduc|implement|verif)$/i;
+const COMPOUND_PREFIX_RE = /^(?:self|well|decision|role|problem|time|user|data|long|short|high|low|full|cross|multi|real|auto|pre|post|non|co|re|over|under|ever|hard|fast|slow|free|open|load|cloud)$/i;
+
+export function stripTechStackPrefix(value?: string): string | undefined {
+  if (!value) return undefined;
+  const cleaned = value.replace(/^(?:\*\*\s*)?(?:tech\s*stack\s*:?\s*(?:\*\*)?\s*)+/i, '').replace(/^\*+\s*/, '').trim();
+  return cleaned || undefined;
+}
 
 export function repairBrokenHyphens(text: string): string {
   return text
     .replace(/\u00ad[ \t]*\r?\n?[ \t]*/g, '')
     .replace(/([a-z]{3,})-[ \t]*(?:\r?\n[ \t]*|[ \t]+)([a-z]{3,})\b/g, (whole, left: string, right: string) => {
       if (BROKEN_SUFFIX_RE.test(right)) return left + right;
+      if (right === 'ing' && !COMPOUND_PREFIX_RE.test(left) && BROKEN_ING_STEM_RE.test(left)) return left + right;
       if (/^(?:based|driven|level|time|end|side|first|scale|ready|friendly|source|party|stack|agent|term|step|line|page|word|tier|node|cloud|native|first)$/.test(right)) {
         return left + '-' + right;
       }
@@ -230,7 +239,9 @@ export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string)
     bullets = [];
   }
 
-  if (isCert && bullets.length === 1 && bullets[0].length < 110 && !entry.techStack) {
+  const techStack = stripTechStackPrefix(entry.techStack ? repairBrokenHyphens(entry.techStack) : undefined);
+
+  if (isCert && bullets.length === 1 && bullets[0].length < 110 && !techStack) {
     bullets = [];
   }
 
@@ -241,6 +252,7 @@ export function normalizeEntryLayout(entry: ResumeEntry, sectionHeading: string)
     subtitle,
     links: links.length ? links : undefined,
     bullets,
+    techStack,
   };
 }
 
@@ -711,6 +723,7 @@ export type ResumePatchOp =
   | { type: 'replace_text'; find: string; replace: string }
   | { type: 'update_summary'; summary: string }
   | { type: 'update_bullet'; targetId: string; text: string }
+  | { type: 'add_bullet'; targetId: string; text: string; position?: 'top' | 'bottom' }
   | { type: 'upsert_skill'; category: string; items: string; sectionHeading?: string }
   | {
     type: 'update_entry';
@@ -882,6 +895,18 @@ export function applyResumePatches(
               applied += 1;
             }
           }
+        }
+      }
+    } else if (op.type === 'add_bullet' && typeof op.targetId === 'string' && typeof op.text === 'string') {
+      const target = parseEntryTarget(op.targetId);
+      const cleaned = op.text.trim().replace(/^[•\-*]\s+/, '').slice(0, 450);
+      if (target && !target.isTech && target.bIdx === undefined && cleaned) {
+        const sec = sections[target.sIdx];
+        const entry = sec && sec.kind === 'entries' ? sec.entries[target.eIdx] : undefined;
+        if (entry && entry.bullets.length < 10) {
+          if (op.position === 'top') entry.bullets.unshift(cleaned);
+          else entry.bullets.push(cleaned);
+          applied += 1;
         }
       }
     } else if (op.type === 'bold_phrases' && Array.isArray(op.phrases)) {
@@ -1436,10 +1461,8 @@ export function parseRenderedLatex(
         for (const rawItem of items) {
           const cleaned = unescapeLatexText(rawItem);
           if (!cleaned) continue;
-          if (/^\*\*Tech Stack:\*\*/i.test(cleaned)) {
-            techStack = cleaned.replace(/^\*\*Tech Stack:\*\*\s*/i, '').trim() || undefined;
-          } else if (/^Tech Stack:/i.test(cleaned)) {
-            techStack = cleaned.replace(/^Tech Stack:\s*/i, '').trim() || undefined;
+          if (/^\*\*Tech Stack:\*\*/i.test(cleaned) || /^Tech Stack:/i.test(cleaned)) {
+            techStack = stripTechStackPrefix(cleaned);
           } else {
             bullets.push(cleaned);
           }

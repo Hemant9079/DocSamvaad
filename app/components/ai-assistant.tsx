@@ -1,7 +1,7 @@
 'use client';
 import { ResumeFeedback } from './resume-feedback';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ArrowUp, Database, FileText, History as HistoryIcon, Sparkles, Trash2 } from 'lucide-react';
 import type { DiffLine } from '@/lib/latex';
@@ -55,12 +55,56 @@ const QUICK_PROMPTS = [
   'Change accent to navy & download PDF',
 ];
 
+const LOCAL_COMPLETIONS = [
+  'Highlight key points in my projects section',
+  'Highlight technologies and metrics in my projects',
+  'Highlight key points in my experience section',
+  'Fit CV into single page',
+  'Remove second certificate and fit into single page',
+  'Make spacing compact to fit 1 page',
+  'Change accent color to navy',
+  'Change accent color to indigo',
+  'Change accent color to black',
+  'Change font size to 10pt',
+  'Change font family to sans',
+  'Change header alignment to center',
+  'Rewrite my summary to be concise',
+  'Add Python to skills',
+  'Add Docker and Kubernetes to skills',
+  'Search my PDFs and history for ',
+  'Add a new project to Projects: ',
+  'Rename file to ',
+  'Save CV to history',
+  'Download PDF',
+  'Download DOCX',
+  'Download .tex',
+  'Open in Overleaf',
+];
+
+function findLocalSuffix(draft: string, candidates: string[]): string {
+  const clean = draft.trimStart();
+  if (clean.length < 2 || clean.includes('\n')) return '';
+  const lower = clean.toLowerCase();
+  for (const item of candidates) {
+    if (item.toLowerCase().startsWith(lower) && item.length > clean.length) {
+      return item.slice(clean.length);
+    }
+  }
+  return '';
+}
+
+export type AssistantCvContext = {
+  sections: string[];
+  entries: string[];
+};
+
 type PanelProps = {
   icon?: typeof Sparkles;
   messages: AssistantChatMessage[];
   busy: boolean;
   hasCv: boolean;
   ragEnabled: boolean;
+  cvContext?: AssistantCvContext;
   onToggleRag: () => void;
   onSend: (text: string) => void;
   onClear: () => void;
@@ -72,12 +116,42 @@ export function AiAssistantPanel({
   busy,
   hasCv,
   ragEnabled,
+  cvContext,
   onToggleRag,
   onSend,
   onClear,
 }: PanelProps) {
   const [draft, setDraft] = useState('');
+  const [aiSuggestion, setAiSuggestion] = useState('');
+  const [dismissedFor, setDismissedFor] = useState('');
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
+  const [scrolled, setScrolled] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const suggestCacheRef = useRef<Map<string, string>>(new Map());
+
+  const localCandidates = useMemo(() => {
+    const dynamic: string[] = [];
+    for (const entry of cvContext?.entries ?? []) {
+      const short = entry.trim().slice(0, 48);
+      if (!short) continue;
+      dynamic.push(`Highlight key points in ${short}`);
+      dynamic.push(`Rewrite the first bullet in ${short}`);
+      dynamic.push(`Remove ${short}`);
+    }
+    for (const sec of cvContext?.sections ?? []) {
+      const short = sec.trim().slice(0, 40);
+      if (!short) continue;
+      dynamic.push(`Highlight key points in my ${short.toLowerCase()} section`);
+    }
+    return [...dynamic, ...LOCAL_COMPLETIONS];
+  }, [cvContext]);
+
+  const localSuffix = useMemo(() => findLocalSuffix(draft, localCandidates), [draft, localCandidates]);
+  const rawSuffix = aiSuggestion || localSuffix;
+  const activeSuffix = (!busy && caretAtEnd && !scrolled && !draft.includes('\n') && dismissedFor !== draft && rawSuffix)
+    ? rawSuffix
+    : '';
 
   useEffect(() => {
     const el = threadRef.current;
@@ -85,14 +159,100 @@ export function AiAssistantPanel({
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages.length, busy]);
 
+  useEffect(() => {
+    setAiSuggestion('');
+    const trimmed = draft.trimStart();
+    if (busy || !caretAtEnd || trimmed.length < 3 || draft.includes('\n') || /[.!?]$/.test(trimmed)) {
+      return;
+    }
+    const cacheKey = `${trimmed.toLowerCase()}|${(cvContext?.entries ?? []).slice(0, 4).join(',')}`;
+    const cached = suggestCacheRef.current.get(cacheKey);
+    if (cached !== undefined) {
+      setAiSuggestion(cached);
+      return;
+    }
+    // Skip Gemini API call when a short local template already matched well unless user typed >= 5 chars.
+    if (localSuffix && trimmed.length < 5) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch('/api/assistant/suggest', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            prefix: draft.slice(0, 240),
+            sections: cvContext?.sections ?? [],
+            entries: cvContext?.entries ?? [],
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json() as { suggestion?: string };
+        const next = typeof data.suggestion === 'string' ? data.suggestion : '';
+        if (suggestCacheRef.current.size >= 30) {
+          const oldest = suggestCacheRef.current.keys().next().value;
+          if (oldest !== undefined) suggestCacheRef.current.delete(oldest);
+        }
+        suggestCacheRef.current.set(cacheKey, next);
+        setAiSuggestion(next);
+      } catch {
+        // Ignore aborted or offline autocomplete lookups.
+      }
+    }, 480);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [draft, busy, caretAtEnd, cvContext, localSuffix]);
+
+  function acceptSuggestion() {
+    if (!activeSuffix) return;
+    const next = draft + activeSuffix;
+    setDraft(next);
+    setAiSuggestion('');
+    setDismissedFor('');
+    setCaretAtEnd(true);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      }
+    });
+  }
+
   function submit() {
     const trimmed = draft.trim();
     if (!trimmed || busy) return;
     setDraft('');
+    setAiSuggestion('');
+    setDismissedFor('');
     onSend(trimmed);
   }
 
+  function syncCaret(el: HTMLTextAreaElement) {
+    setCaretAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Tab' && !event.shiftKey && activeSuffix) {
+      event.preventDefault();
+      acceptSuggestion();
+      return;
+    }
+    if (event.key === 'ArrowRight' && activeSuffix && event.currentTarget.selectionStart === draft.length && event.currentTarget.selectionEnd === draft.length) {
+      event.preventDefault();
+      acceptSuggestion();
+      return;
+    }
+    if (event.key === 'Escape' && activeSuffix) {
+      event.preventDefault();
+      setDismissedFor(draft);
+      setAiSuggestion('');
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       submit();
@@ -229,16 +389,31 @@ export function AiAssistantPanel({
 
       <div className="assistant-composer-wrap">
         <div className="assistant-composer">
-          <textarea
-            rows={2}
-            maxLength={2500}
-            aria-label="Ask AI Assistant"
-            placeholder="e.g. Highlight metrics in my projects…"
-            value={draft}
-            disabled={busy}
-            onKeyDown={handleKeyDown}
-            onChange={(event) => setDraft(event.target.value)}
-          />
+          <div className="assistant-input-stack">
+            {activeSuffix && (
+              <div className="assistant-ghost" aria-hidden="true">
+                <span className="ghost-prefix">{draft}</span>
+                <span className="ghost-suffix">{activeSuffix}</span>
+              </div>
+            )}
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              maxLength={2500}
+              aria-label="Ask AI Assistant"
+              placeholder="e.g. Highlight metrics in my projects…"
+              value={draft}
+              disabled={busy}
+              onKeyDown={handleKeyDown}
+              onSelect={(event) => syncCaret(event.currentTarget)}
+              onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setDismissedFor('');
+                syncCaret(event.currentTarget);
+              }}
+            />
+          </div>
           <button
             type="button"
             className="send"
@@ -249,7 +424,18 @@ export function AiAssistantPanel({
             <ArrowUp size={16} />
           </button>
         </div>
-        <span className="assistant-hint">Enter to send · Shift+Enter for new line</span>
+        <span className="assistant-hint">
+          {activeSuffix ? (
+            <>
+              <button type="button" className="assistant-tab-accept" onClick={acceptSuggestion}>
+                Tab ↹
+              </button>
+              {' '}to accept suggestion · Esc to dismiss · Enter to send
+            </>
+          ) : (
+            'Enter to send · Tab to autocomplete · Shift+Enter for new line'
+          )}
+        </span>
       </div>
     </div>
   );
