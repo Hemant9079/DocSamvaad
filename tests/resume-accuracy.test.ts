@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import { checkedPatches, groundedExtraction, lockedBody } from '../lib/resume-accuracy.ts';
+import { redactPii, restorePii } from '../lib/groq.ts';
+import { parseDailyLimit } from '../lib/study.ts';
 import { extractStructuredResume, runResumeAssistant, suggestAssistantPrompt, tailorLatexResume } from '../lib/gemini.ts';
 import { normalizeEntryLayout, parseResumeTextFallback, repairBrokenHyphens } from '../lib/resume-document.ts';
 
@@ -31,6 +33,10 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   for (const k of ['GEMINI_API_KEY','GEMINI_MODEL']) {
+    if (env[k] === undefined) delete process.env[k];
+    else process.env[k] = env[k];
+  }
+  for (const k of ['GROQ_API_KEY', 'GROQ_MODEL']) {
     if (env[k] === undefined) delete process.env[k];
     else process.env[k] = env[k];
   }
@@ -603,5 +609,303 @@ describe('Resume accuracy', () => {
     );
     assert.equal(rejected, undefined);
     assert.equal(reason, 'add_bullet_invented_number');
+  });
+  it('falls back to Groq with PII redaction when Gemini returns 503 and skips daily quota on fast-paths', async () => {
+    const raw = 'Email hkumar@example.org Phone +91-9079600236 LinkedIn linkedin.com/in/demo-user Dates 2023 - 2027';
+    const { redacted, map } = redactPii(raw);
+    assert.doesNotMatch(redacted, /hkumar@example\.org|9079600236|linkedin\.com\/in\/demo-user/);
+    assert.match(redacted, /2023 - 2027/); // Date ranges must never be redacted as phone numbers.
+    assert.equal(restorePii(redacted, map), raw);
+
+    assert.equal(parseDailyLimit(undefined, 35), 35);
+    assert.equal(parseDailyLimit('0', 35), 35);
+    assert.equal(parseDailyLimit('abc', 10), 10);
+    assert.equal(parseDailyLimit('50', 35), 50);
+
+    // Local fast-path must not consume daily AI quota.
+    let charged = 0;
+    const fast = await runResumeAssistant({
+      instruction: 'change accent color to navy',
+      resumeData: base,
+      activeSection: 'editor',
+      messages: [],
+      beforeAiCall: async () => { charged += 1; },
+    });
+    assert.equal(charged, 0);
+    assert.deepEqual(fast.stylePatch, { accentColor: '#1E3A8A' });
+
+    // Gemini 503 triggers Groq fallback and preserves checkedPatches validation.
+    process.env.GROQ_API_KEY = 'fake-groq';
+    const calledUrls: string[] = [];
+    const seenBodies: string[] = [];
+    globalThis.fetch = async (url, init) => {
+      const target = String(url);
+      calledUrls.push(target);
+      seenBodies.push(String(init?.body ?? ''));
+      if (target.includes('generativelanguage.googleapis.com')) {
+        return new Response('overloaded', { status: 503 });
+      }
+      if (target.includes('api.groq.com')) {
+        return Response.json({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                reply: 'Rewrote first bullet at Acme.',
+                changes: ['Polished Acme bullet 1'],
+                ops: [{ type: 'update_bullet', targetId: 'S1.E0.B0', text: 'Developed **Java** tools' }],
+              }),
+            },
+          }],
+        });
+      }
+      throw new Error('Unexpected fetch URL: ' + target);
+    };
+
+    const res = await runResumeAssistant({
+      instruction: 'Rewrite the first bullet at Acme',
+      resumeData: base,
+      activeSection: 'editor',
+      messages: [],
+      beforeAiCall: async () => { charged += 1; },
+    });
+    assert.equal(charged, 1);
+    assert.ok(calledUrls.some((u) => u.includes('api.groq.com')));
+    const groqBody = seenBodies[calledUrls.findIndex((u) => u.includes('api.groq.com'))];
+    assert.doesNotMatch(groqBody, /asha@example\.org/); // Email redacted before Groq call.
+    assert.ok(res.updatedResume);
+    assert.equal(res.updatedResume.contacts[0].value, 'asha@example.org'); // Contact preserved verbatim.
+  });
+  it('reorders entries inside a section via fast-path and validated reorder_entries op', async () => {
+    const cv = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'PROJECTS',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'Online-Grocery-Store', bullets: ['Built store.'] },
+            { title: 'Ledger', bullets: ['Built agent.'] },
+            { title: 'DocSamvaad', bullets: ['Built RAG workspace.'] },
+          ],
+        },
+      ],
+    };
+    const pIdx = cv.sections.length - 1;
+
+    // Exact phrase from user screenshot runs in 0ms without calling AI or charging quota.
+    let charged = 0;
+    const fast = await runResumeAssistant({
+      instruction: 'change order of projects by now order is 1,2,3 but I want 2,1,3 instead',
+      resumeData: cv,
+      activeSection: 'editor',
+      messages: [],
+      beforeAiCall: async () => { charged += 1; },
+    });
+    assert.equal(charged, 0);
+    assert.equal(inputs.length, 0);
+    const fastSec = fast.updatedResume?.sections[pIdx];
+    assert.ok(fastSec && fastSec.kind === 'entries');
+    assert.deepEqual(fastSec.entries.map((e) => e.title), ['Ledger', 'Online-Grocery-Store', 'DocSamvaad']);
+
+    // Swap phrasing works too.
+    const swapped = await runResumeAssistant({
+      instruction: 'swap first and third project',
+      resumeData: cv,
+      activeSection: 'editor',
+      messages: [],
+    });
+    const swapSec = swapped.updatedResume?.sections[pIdx];
+    assert.ok(swapSec && swapSec.kind === 'entries');
+    assert.deepEqual(swapSec.entries.map((e) => e.title), ['DocSamvaad', 'Ledger', 'Online-Grocery-Store']);
+
+    // Validated reorder_entries rejects dropped or duplicate entries.
+    assert.ok(checkedPatches(
+      cv,
+      [{ type: 'reorder_entries', sectionHeading: 'PROJECTS', order: ['Ledger', 'Online-Grocery-Store', 'DocSamvaad'] }],
+      'reorder projects to Ledger, Online-Grocery-Store, DocSamvaad',
+    ));
+    assert.equal(
+      checkedPatches(
+        cv,
+        [{ type: 'reorder_entries', sectionHeading: 'PROJECTS', order: ['Ledger', 'Ledger', 'DocSamvaad'] }],
+        'reorder projects',
+      ),
+      undefined,
+    );
+  });
+  it('supports remove_bullet, remove_skill, add_skill_category, update_contact, rename_section, update_entry_link, and repair retry', async () => {
+    const cv = {
+      ...base,
+      sections: [
+        ...base.sections,
+        {
+          heading: 'TRAINING',
+          kind: 'entries' as const,
+          entries: [
+            { title: 'DSA Bootcamp', bullets: ['Solved array problems.', 'Built graphs module.'], links: [{ label: 'GitHub', url: 'https://github.com/old/repo' }] },
+          ],
+        },
+      ],
+    };
+    const tIdx = cv.sections.length - 1;
+
+    // remove_bullet removes only the requested bullet, never the entry.
+    const rmBullet = checkedPatches(cv, [{ type: 'remove_bullet', targetId: `S${tIdx}.E0.B1` }], 'remove second bullet in training');
+    const rmSec = rmBullet?.sections[tIdx];
+    assert.ok(rmSec && rmSec.kind === 'entries');
+    assert.deepEqual(rmSec.entries[0].bullets, ['Solved array problems.']);
+
+    // remove_skill removes a single named skill.
+    const rmSkill = checkedPatches(cv, [{ type: 'remove_skill', category: 'Languages', skill: 'SQL' }], 'remove SQL from skills');
+    const skSec = rmSkill?.sections[0];
+    assert.ok(skSec && skSec.kind === 'skills');
+    assert.equal(skSec.skills[0].items, 'Java');
+
+    // add_skill_category creates a new row grounded in the prompt.
+    const addCat = checkedPatches(cv, [{ type: 'add_skill_category', category: 'Cloud', items: 'AWS, Docker' }], 'add Cloud skills: AWS, Docker');
+    const addSkSec = addCat?.sections[0];
+    assert.ok(addSkSec && addSkSec.kind === 'skills');
+    assert.ok(addSkSec.skills.some((r) => r.category === 'Cloud' && r.items === 'AWS, Docker'));
+
+    // update_contact updates email safely (and blocks ungrounded values).
+    const updContact = checkedPatches(cv, [{ type: 'update_contact', label: 'Email', value: 'new@example.org' }], 'update email to new@example.org');
+    assert.equal(updContact?.contacts[0].value, 'new@example.org');
+    assert.equal(checkedPatches(cv, [{ type: 'update_contact', label: 'Email', value: 'fake@example.org' }], 'update email to new@example.org'), undefined);
+
+    // rename_section renames heading cleanly.
+    const renamed = checkedPatches(cv, [{ type: 'rename_section', sectionHeading: 'TRAINING', newHeading: 'INTERNSHIP' }], 'rename Training to INTERNSHIP');
+    assert.equal(renamed?.sections[tIdx].heading, 'INTERNSHIP');
+
+    // update_entry_link updates link URL when grounded in request.
+    const linked = checkedPatches(
+      cv,
+      [{ type: 'update_entry_link', targetId: `S${tIdx}.E0`, label: 'GitHub', url: 'https://github.com/new/repo' }],
+      'update GitHub link of DSA Bootcamp to https://github.com/new/repo',
+    );
+    const linkSec = linked?.sections[tIdx];
+    assert.ok(linkSec && linkSec.kind === 'entries');
+    assert.equal(linkSec.entries[0].links?.[0].url, 'https://github.com/new/repo');
+
+    // Self-correction repair retry fixes a bad op automatically using exact error feedback.
+    replies.push({
+      reply: 'Renamed.',
+      changes: ['Renamed'],
+      ops: [{ type: 'reorder_sections', order: ['DSA Bootcamp'] }], // triggers reorder_invalid
+    });
+    replies.push({
+      reply: 'Renamed Training to INTERNSHIP.',
+      changes: ['Renamed Training to INTERNSHIP'],
+      ops: [{ type: 'rename_section', sectionHeading: 'TRAINING', newHeading: 'INTERNSHIP' }],
+    });
+    const repaired = await runResumeAssistant({
+      instruction: 'rename Training to INTERNSHIP',
+      resumeData: cv,
+      activeSection: 'editor',
+      messages: [],
+    });
+    assert.equal(repaired.updatedResume?.sections[tIdx].heading, 'INTERNSHIP');
+    assert.match(inputs[1], /reorder_invalid/);
+  });
+  it('supports natural deletions like "remove database part from skills section", rename_skill_category, remove_section, remove_contact, and update_name', () => {
+    const cv = {
+      ...base,
+      contacts: [
+        ...base.contacts,
+        { label: 'Mobile', value: '+91-9000000000' },
+      ],
+      sections: [
+        {
+          heading: 'SKILLS',
+          kind: 'skills' as const,
+          skills: [
+            { category: 'Languages', items: 'Java, SQL' },
+            { category: 'Markup/Styling', items: 'HTML, CSS' },
+            { category: 'Databases', items: 'NoSQL' },
+          ],
+        },
+        ...base.sections.slice(1),
+        {
+          heading: 'TRAINING',
+          kind: 'entries' as const,
+          entries: [{ title: 'DSA Bootcamp', bullets: ['Solved problems.'] }],
+        },
+      ],
+    };
+
+    // Exact phrase from user screenshot works with remove_skill_category AND single-item remove_skill!
+    const rmCat = checkedPatches(
+      cv,
+      [{ type: 'remove_skill_category', category: 'Databases' }],
+      'remove database part from skills section',
+    );
+    assert.ok(rmCat?.sections[0].kind === 'skills');
+    assert.equal(rmCat.sections[0].skills.some((r) => r.category === 'Databases'), false);
+
+    const rmSingleViaCategory = checkedPatches(
+      cv,
+      [{ type: 'remove_skill', category: 'Databases', skill: 'NoSQL' }],
+      'remove database part from skills section',
+    );
+    assert.ok(rmSingleViaCategory?.sections[0].kind === 'skills');
+    assert.equal(rmSingleViaCategory.sections[0].skills.some((r) => r.category === 'Databases'), false);
+
+    // Direct skill removal works even without saying the word "skills".
+    const rmNoNoun = checkedPatches(cv, [{ type: 'remove_skill', category: 'Languages', skill: 'SQL' }], 'drop SQL');
+    assert.ok(rmNoNoun?.sections[0].kind === 'skills');
+    assert.equal(rmNoNoun.sections[0].skills[0].items, 'Java');
+
+    // rename_skill_category works cleanly.
+    const renCat = checkedPatches(
+      cv,
+      [{ type: 'rename_skill_category', category: 'Markup/Styling', newCategory: 'Frontend' }],
+      'rename Markup/Styling to Frontend',
+    );
+    assert.ok(renCat?.sections[0].kind === 'skills');
+    assert.equal(renCat.sections[0].skills[1].category, 'Frontend');
+
+    // remove_section removes requested section and refuses to wipe the last remaining section.
+    const rmSec = checkedPatches(cv, [{ type: 'remove_section', sectionHeading: 'TRAINING' }], 'remove training section');
+    assert.equal(rmSec?.sections.some((s) => s.heading === 'TRAINING'), false);
+    const singleSecCv = { ...cv, sections: [cv.sections[0]] };
+    let lastReason = '';
+    assert.equal(
+      checkedPatches(singleSecCv, [{ type: 'remove_section', sectionHeading: 'SKILLS' }], 'remove skills section', [], (r) => { lastReason = r; }),
+      undefined,
+    );
+    assert.equal(lastReason, 'remove_section_last');
+
+    // remove_contact matches natural aliases like "phone number".
+    const rmContact = checkedPatches(cv, [{ type: 'remove_contact', label: 'Mobile' }], 'hide my phone number');
+    assert.equal(rmContact?.contacts.some((c) => c.label === 'Mobile'), false);
+
+    // update_name updates candidate display name safely.
+    const renamedUser = checkedPatches(cv, [{ type: 'update_name', name: 'Asha K Rao' }], 'change my name to Asha K Rao');
+    assert.equal(renamedUser?.name, 'Asha K Rao');
+
+    // Natural phrasing for remove_entry works without exact verb-prefix stripping.
+    const rmTrainingIdx = cv.sections.length - 1;
+    const rmEntryNatural = checkedPatches(
+      cv,
+      [{ type: 'remove_entry', targetId: `S${rmTrainingIdx}.E0`, entryTitle: 'DSA Bootcamp' }],
+      'please delete my DSA Bootcamp training from the resume',
+    );
+    assert.ok(rmEntryNatural?.sections[rmTrainingIdx].kind === 'entries');
+    assert.equal(rmEntryNatural.sections[rmTrainingIdx].entries.length, 0);
+
+    // Safety guardrail: still blocks removing an entry when the user asked to remove a bullet.
+    let bulletReason = '';
+    assert.equal(
+      checkedPatches(
+        cv,
+        [{ type: 'remove_entry', targetId: `S${rmTrainingIdx}.E0`, entryTitle: 'DSA Bootcamp' }],
+        'remove the first bullet in DSA Bootcamp',
+        [],
+        (r) => { bulletReason = r; },
+      ),
+      undefined,
+    );
+    assert.equal(bulletReason, 'remove_entry_is_bullet');
   });
 });

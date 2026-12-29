@@ -19,7 +19,7 @@ export function POST(request: NextRequest) {
     } | null;
 
     const workspace = payload?.workspace;
-    if (!isChatSection(workspace)) throw new RequestError('Choose a notes or FAQ workspace.', 400);
+    if (!isChatSection(workspace)) throw new RequestError('Choose a valid workspace.', 400);
     const kind = payload?.kind;
     if (!isStudyDeckKind(kind)) throw new RequestError('Choose flashcards or quiz.', 400);
 

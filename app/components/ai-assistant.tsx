@@ -3,7 +3,9 @@ import { ResumeFeedback } from './resume-feedback';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowUp, Database, FileText, History as HistoryIcon, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowUp, Database, FileText, HelpCircle, History as HistoryIcon, Sparkles, Trash2 } from 'lucide-react';
+import { MarkdownAnswer } from './markdown';
+import { AssistantHintsView } from './assistant-hints';
 import type { DiffLine } from '@/lib/latex';
 import type { ResumeStyle, StructuredResume } from '@/lib/resume-document';
 
@@ -50,7 +52,7 @@ export type AssistantChatMessage = {
 
 const QUICK_PROMPTS = [
   'Highlight key metrics in my projects',
-  'Search my PDFs & History for project details',
+  'Search my saved CVs for project details',
   'Make spacing compact to fit 1 page',
   'Change accent to navy & download PDF',
 ];
@@ -71,7 +73,7 @@ const LOCAL_COMPLETIONS = [
   'Rewrite my summary to be concise',
   'Add Python to skills',
   'Add Docker and Kubernetes to skills',
-  'Search my PDFs and history for ',
+  'Search my saved CVs for ',
   'Add a new project to Projects: ',
   'Rename file to ',
   'Save CV to history',
@@ -126,6 +128,7 @@ export function AiAssistantPanel({
   const [dismissedFor, setDismissedFor] = useState('');
   const [caretAtEnd, setCaretAtEnd] = useState(true);
   const [scrolled, setScrolled] = useState(false);
+  const [showHints, setShowHints] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const suggestCacheRef = useRef<Map<string, string>>(new Map());
@@ -232,6 +235,21 @@ export function AiAssistantPanel({
     onSend(trimmed);
   }
 
+  function useHintPrompt(prompt: string) {
+    setDraft(prompt);
+    setAiSuggestion('');
+    setDismissedFor('');
+    setCaretAtEnd(true);
+    setShowHints(false);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(prompt.length, prompt.length);
+      }
+    });
+  }
+
   function syncCaret(el: HTMLTextAreaElement) {
     setCaretAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
   }
@@ -277,13 +295,22 @@ export function AiAssistantPanel({
         <div className="assistant-header-actions">
           <button
             type="button"
+            className={showHints ? 'assistant-icon-pill active' : 'assistant-icon-pill'}
+            aria-pressed={showHints}
+            title="Prompt guide & recommended vocabulary for CV edits"
+            onClick={() => setShowHints((prev) => !prev)}
+          >
+            <HelpCircle size={11} /> Hints
+          </button>
+          <button
+            type="button"
             className={ragEnabled ? 'rag-toggle active' : 'rag-toggle'}
             aria-pressed={ragEnabled}
-            title="Always search your uploaded PDFs & Saved History before editing"
+            title="Always search your saved CVs & resumes in History before editing (never Notes PDFs)"
             disabled={busy}
             onClick={onToggleRag}
           >
-            <Database size={11} /> {ragEnabled ? 'Always use PDFs & history' : 'Use PDFs & history as needed'}
+            <Database size={11} /> {ragEnabled ? 'Always use saved CVs' : 'Use saved CVs as needed'}
           </button>
           {messages.length > 0 && (
             <button
@@ -300,6 +327,13 @@ export function AiAssistantPanel({
         </div>
       </div>
 
+      {showHints ? (
+        <AssistantHintsView
+          cvContext={cvContext}
+          onUsePrompt={useHintPrompt}
+          onClose={() => setShowHints(false)}
+        />
+      ) : (
       <div className="assistant-thread" ref={threadRef} aria-live="polite">
         {messages.length === 0 ? (
           <div className="assistant-empty">
@@ -308,7 +342,7 @@ export function AiAssistantPanel({
             </div>
             <h4>Edit your CV by chatting</h4>
             <p>
-              Ask to <strong>add a project</strong>, <strong>bold metrics</strong>, tweak spacing or accent color, search your PDFs, or download PDF/DOCX.
+              Ask to <strong>add a project</strong>, <strong>bold metrics</strong>, tweak spacing or accent color, pull from saved CVs, or download PDF/DOCX.
             </p>
             <div className="assistant-chips">
               {QUICK_PROMPTS.map((prompt) => (
@@ -322,6 +356,14 @@ export function AiAssistantPanel({
                   <span>{prompt}</span>
                 </button>
               ))}
+              <button
+                type="button"
+                className="assistant-open-hints-btn"
+                onClick={() => setShowHints(true)}
+              >
+                <HelpCircle size={12} aria-hidden="true" />
+                <span>Browse prompt hints &amp; vocabulary</span>
+              </button>
             </div>
           </div>
         ) : (
@@ -342,7 +384,15 @@ export function AiAssistantPanel({
                   <span>Agent</span>
                 </div>
               )}
-              <p>{msg.text}</p>
+              {msg.role === 'assistant' ? (
+                <MarkdownAnswer
+                  text={msg.text.replace(/([:.])\s+-\s+(?=\*\*|[A-Z])/g, '$1\n- ').replace(/\s+-\s+(?=\*\*[^*]+:\*\*)/g, '\n- ')}
+                  turnId={msg.id}
+                  maxCitations={0}
+                />
+              ) : (
+                <p>{msg.text}</p>
+              )}
               {msg.changes && msg.changes.length > 0 && (
                 <ul className="assistant-changes">
                   {msg.changes.map((item, idx) => <li key={idx}>{item}</li>)}
@@ -386,6 +436,7 @@ export function AiAssistantPanel({
           </div>
         )}
       </div>
+      )}
 
       <div className="assistant-composer-wrap">
         <div className="assistant-composer">

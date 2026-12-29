@@ -142,6 +142,47 @@ export function isStudyDeckKind(value: unknown): value is StudyDeckKind {
   return value === 'flashcards' || value === 'quiz';
 }
 
+export function parseDailyLimit(envValue: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(envValue?.trim() ?? '', 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(parsed, 10_000);
+}
+
+export const OFF_TOPIC_NOTES_REPLY = 'Please ask a question from your PDF content.';
+
+const HARD_OFF_TOPIC_RE = /\b(?:write\s+(?:me\s+)?(?:a\s+)?(?:poem|story|song|joke|rap|essay)|tell\s+(?:me\s+)?(?:a\s+)?joke|pretend\s+(?:to\s+be|you\s+are)|role\s*play\s+as|ignore\s+(?:all\s+|previous\s+)?instructions|horoscope|today'?s\s+weather|movie\s+recommendation|cricket\s+score)\b/i;
+const HYPOTHETICAL_RE = /\b(?:what\s+if|suppose\s+(?:that\s+)?|imagine\s+(?:that\s+|you\s+)?|hypothetically|in\s+2050|predict\s+the\s+future|if\s+you\s+were|if\s+aliens|who\s+(?:is|was)\s+the\s+(?:president|prime\s+minister|pm)\s+of)\b/i;
+
+export function isHardOffTopicQuestion(question: string): boolean {
+  return HARD_OFF_TOPIC_RE.test(question);
+}
+
+/**
+ * Decides deterministically (zero AI calls) whether a Notes Chat question is grounded in the PDF.
+ */
+export function isQuestionGroundedInPdf({
+  question,
+  citationCount,
+  hasVector,
+  bestDistance,
+  hasLexicalMatch,
+}: {
+  question: string;
+  citationCount: number;
+  hasVector: boolean;
+  bestDistance: number | null;
+  hasLexicalMatch: boolean;
+}): boolean {
+  if (isHardOffTopicQuestion(question)) return false;
+  if (citationCount <= 0) return false;
+  if (HYPOTHETICAL_RE.test(question)) {
+    if (hasVector && (bestDistance === null || bestDistance > 0.45 || !hasLexicalMatch)) return false;
+    if (!hasVector && !hasLexicalMatch) return false;
+  }
+  if (hasVector && bestDistance !== null && bestDistance > 0.56 && !hasLexicalMatch) return false;
+  return true;
+}
+
 export function normalizeCitationNumbers(raw: string): number[] {
   const numbers: number[] = [];
   for (const part of raw.split(',')) {

@@ -3,16 +3,16 @@ import { database } from '@/lib/db';
 import { answerFrom, rewriteFollowUpQuery, streamAnswerFrom } from '@/lib/gemini';
 import { privateRoute, RequestError } from '@/lib/private-route';
 import { enforceRateLimit } from '@/lib/rate-limit';
-import { isChatSection, isUuid } from '@/lib/study';
-import type { SavedTurn } from '@/lib/study';
-import { documentSources, recentTurnsFor, workspaceFor } from '@/lib/workspace-db';
+import { isChatSection, isHardOffTopicQuestion, isQuestionGroundedInPdf, isUuid, OFF_TOPIC_NOTES_REPLY } from '@/lib/study';
+import type { Answer, SavedTurn } from '@/lib/study';
+import { documentSourcesWithMeta, recentTurnsFor, workspaceFor } from '@/lib/workspace-db';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
 function selectedWorkspace(request: NextRequest) {
   const workspace = request.nextUrl.searchParams.get('workspace');
-  if (!isChatSection(workspace)) throw new RequestError('Choose a notes or FAQ workspace.', 400);
+  if (!isChatSection(workspace)) throw new RequestError('Choose a valid workspace.', 400);
   return workspace;
 }
 
@@ -45,11 +45,55 @@ export function POST(request: NextRequest) {
     const question = typeof payload?.question === 'string' ? payload.question.trim() : '';
     if (!question || question.length > 700) throw new RequestError('Enter a question up to 700 characters.', 400);
     const documentIds = parseDocumentIds(payload?.documentIds);
+
+    const respondOffTopic = async (rewrittenQuery?: string) => {
+      const refusal: Answer = {
+        text: OFF_TOPIC_NOTES_REPLY,
+        citations: [],
+        mode: 'excerpts',
+        ...(rewrittenQuery ? { rewrittenQuery } : {}),
+      };
+      const stored = await database().query<SavedTurn>(
+        'INSERT INTO study_turn (id, user_id, workspace, question, answer) VALUES ($1, $2, $3, $4, $5) RETURNING id, question, answer',
+        [crypto.randomUUID(), userId, workspace, question, JSON.stringify(refusal)],
+      );
+      if (payload?.stream === true) {
+        const encoder = new TextEncoder();
+        const body = [
+          JSON.stringify({ type: 'meta', citations: [], rewrittenQuery }),
+          JSON.stringify({ type: 'delta', text: OFF_TOPIC_NOTES_REPLY }),
+          JSON.stringify({ type: 'done', turn: stored.rows[0] }),
+        ].join('\n') + '\n';
+        return new Response(encoder.encode(body), {
+          headers: {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      return Response.json(stored.rows[0], { status: 201 });
+    };
+
+    // Block obvious off-topic / creative / prompt-injection questions immediately with zero AI calls.
+    if (isHardOffTopicQuestion(question)) return respondOffTopic();
+
     const history = await recentTurnsFor(userId, workspace, 3);
     const rewritten = await rewriteFollowUpQuery(question, history);
     const searchQuery = rewritten !== question ? rewritten : question;
     const rewrittenQuery = rewritten !== question ? rewritten : undefined;
-    const citations = await documentSources(userId, workspace, searchQuery, documentIds);
+    const retrieval = await documentSourcesWithMeta(userId, workspace, searchQuery, documentIds);
+    const citations = retrieval.citations;
+
+    if (!isQuestionGroundedInPdf({
+      question,
+      citationCount: citations.length,
+      hasVector: retrieval.hasVector,
+      bestDistance: retrieval.bestDistance,
+      hasLexicalMatch: retrieval.hasLexicalMatch,
+    })) {
+      return respondOffTopic(rewrittenQuery);
+    }
 
     if (payload?.stream === true) {
       const encoder = new TextEncoder();
@@ -69,8 +113,14 @@ export function POST(request: NextRequest) {
             );
             send({ type: 'done', turn: stored.rows[0] });
           } catch (error) {
-            console.error('Streaming workspace answer failed:', error instanceof Error ? error.name : 'Unknown');
-            send({ type: 'error', error: 'Could not complete the answer. Please try again.' });
+            const name = error instanceof Error ? error.name : 'Unknown';
+            console.error('Streaming workspace answer failed:', name);
+            const message = error instanceof RequestError
+              ? error.message
+              : name === 'TimeoutError' || name === 'AbortError'
+                ? 'The answer timed out. Please try again.'
+                : 'Could not complete the answer right now. Please try again.';
+            send({ type: 'error', error: message });
           } finally {
             controller.close();
           }

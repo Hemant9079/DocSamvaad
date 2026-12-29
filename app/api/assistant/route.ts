@@ -4,16 +4,17 @@ import { runResumeAssistant } from '@/lib/gemini';
 import type { AssistantHistoryMessage, AssistantRagSource } from '@/lib/gemini';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
-import { enforceRateLimit } from '@/lib/rate-limit';
+import { enforceDailyLimit, enforceRateLimit, parseDailyLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle, validateStructuredResume } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
-import { searchAllDocuments, searchSavedHistory } from '@/lib/workspace-db';
+import { searchSavedHistory } from '@/lib/workspace-db';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
-const RAG_INTENT_RE = /\b(pdf|notes?|docs?|document|report|certificate|handbook|faq|history|saved|previous|older|uploaded|attached|notebook|library|search|find|lookup|look\s+up|from\s+my|based\s+on|pull\s+from|copy\s+from|what\s+does|according\s+to)\b/i;
+// Resume assistant only consults saved CVs/resumes in History — never Notes Chat PDFs.
+const RAG_INTENT_RE = /\b(history|saved\s+(?:cv|cvs|resume|resumes|version|versions)|previous\s+(?:cv|resume|version)|older\s+(?:cv|resume|version)|from\s+my\s+(?:saved|history|previous|older)|pull\s+from|copy\s+from)\b/i;
 
 async function loadSavedResumePdf(userId: string): Promise<Buffer | undefined> {
   const result = await database().query<{ pdf: Buffer }>(
@@ -89,42 +90,21 @@ export function POST(request: NextRequest) {
       : undefined;
     const metrics = pdfBytes ? await extractPdfMetrics(pdfBytes) : undefined;
 
-    const cleanNames = (value: unknown) => (
-      Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === 'string').map((item) => item.slice(0, 120)).slice(0, 20)
-        : []
-    );
-
     const shouldRunRag = payload?.useRag === true || (payload?.useRag !== false && RAG_INTENT_RE.test(instruction));
-    let ragSources: AssistantRagSource[] = [];
+    const ragSources: AssistantRagSource[] = [];
     if (shouldRunRag) {
-      const [docRes, histRes] = await Promise.allSettled([
-        searchAllDocuments(userId, instruction, 5),
-        searchSavedHistory(userId, instruction, 4),
-      ]);
-      if (docRes.status === 'fulfilled') {
-        for (const c of docRes.value) {
-          ragSources.push({
-            kind: 'pdf',
-            label: `${c.document} · p.${c.page}`,
-            excerpt: c.excerpt.slice(0, 600),
-            documentId: c.documentId,
-            page: c.page,
-          });
-        }
-      }
-      if (histRes.status === 'fulfilled') {
-        for (const h of histRes.value) {
-          ragSources.push({
-            kind: 'history',
-            label: `${h.title} (${h.kind === 'resume' ? 'Saved CV' : 'Saved Note'})`,
-            excerpt: h.excerpt.slice(0, 600),
-          });
-        }
+      const savedResumes = await searchSavedHistory(userId, instruction, 4, 'resume').catch(() => []);
+      for (const h of savedResumes) {
+        ragSources.push({
+          kind: 'history',
+          label: `${h.title} (Saved CV)`,
+          excerpt: h.excerpt.slice(0, 600),
+        });
       }
     }
 
     try {
+      const dailyLimit = parseDailyLimit(process.env.AI_ASSISTANT_DAILY_LIMIT, 35);
       const result = await runResumeAssistant({
         instruction,
         activeSection,
@@ -137,12 +117,18 @@ export function POST(request: NextRequest) {
         cvFileName,
         style,
         workspaceSummary: {
-          notesDocs: cleanNames(payload?.workspaceSummary?.notesDocs),
+          notesDocs: [],
           hasSavedResume: payload?.workspaceSummary?.hasSavedResume === true,
         },
         pdfBytes,
         pdfLinks: metrics?.links ?? [],
         ragSources,
+        beforeAiCall: () => enforceDailyLimit(
+          userId,
+          'ai-assistant-daily',
+          dailyLimit,
+          `Daily AI editing limit reached (${dailyLimit}/day). Quick edits still work — your AI quota resets at midnight UTC.`,
+        ),
       });
 
       return Response.json({
@@ -151,6 +137,7 @@ export function POST(request: NextRequest) {
         ...(metrics?.style && result.updatedResume && !resumeData ? { detectedStyle: metrics.style } : {}),
       });
     } catch (error) {
+      if (error instanceof RequestError) throw error;
       const message = error instanceof Error ? error.message : 'AI Assistant failed. Please try again.';
       throw new RequestError(message, message.startsWith('Set GEMINI_') ? 503 : 502);
     }

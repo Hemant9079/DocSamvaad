@@ -109,6 +109,8 @@ export function groundedExtraction(data: StructuredResume, source: string, links
 
 export function exactChange(request: string) {
   const cleaned = request.trim().replace(/^[“”"]+|[“”"]+$/g, (m) => (m.length === 1 && request.trim().endsWith(m) ? m : '')).trim();
+  // Leave style/layout and reorder commands to their dedicated fast-paths / ops.
+  if (/\b(?:accent|colou?r|theme|font|spacing|alignment|align|page\s*size|order|reorder|re-order|swap)\b/i.test(cleaned)) return;
   const input = cleaned.replace(/\s+in (?:my |the )?(skills|experience|education|projects|summary)(?: section)?[.!]?$/i, '');
   const suffix = cleaned.slice(input.length).match(/(skills|experience|education|projects|summary)/i)?.[1];
   const match = input.match(/^(?:please\s+|pls\s+)?(?:replace|change|chng|correct|update|updat)\s+(?:(?:my\s+)?(graduation year|education|summary|projects?|experience|skills?|name|email|phone|location|date)\s+from\s+)?(?:"([^"]+)"|“([^”]+)”|(.+?))\s+(?:with|to|into|like|as)\s+(?:"([^"]+)"|“([^”]+)”|(.+?))\.?$/i);
@@ -308,19 +310,19 @@ const BOLD_WORDS = ['highlight', 'emphasize', 'hilite'];
 const UPDATE_ENTRY_WORDS = ['change', 'update', 'correct', 'modify', 'replace', 'rename', 'adjust'];
 const UPDATE_BULLET_WORDS = ['rewrite', 'rephrase', 'improve', 'shorten', 'reword', 'correct', 'polish', 'revise', 'update', 'refine', 'enhance', 'simplify'];
 const UPDATE_SUMMARY_WORDS = ['rewrite', 'rephrase', 'improve', 'shorten', 'reword', 'correct', 'polish', 'revise', 'update', 'change', 'summarize', 'enhance'];
-const REMOVE_ENTRY_WORDS = ['remove', 'delete'];
+const REMOVE_ENTRY_WORDS = ['remove', 'delete', 'omit'];
 const ADD_SKILL_WORDS = ['include', 'append', 'insert', 'update'];
 const SKILL_WORDS = ['skill', 'skills', 'frameworks', 'languages', 'tools'];
 const REORDER_WORDS = ['reorder', 'arrange', 'order'];
 
 const BOLD_VERB_RE = /\b(?:bold|high\s*light|highligh\w*|hilite|emphasiz\w*|emphasi\w*|mark|focus)\b/i;
-const UPDATE_ENTRY_VERB_RE = /\b(?:change|chang|chng|update|updat|updt|edit|correct|set|make|mak|put|fix|modify|replace|rename|renam|move|adjust)\b/i;
+const UPDATE_ENTRY_VERB_RE = /\b(?:change|chang|chng|update|updat|updt|edit|correct|set|make|mak|put|fix|modify|replace|rename|renam|move|adjust|call)\b/i;
 const UPDATE_BULLET_VERB_RE = /\b(?:rewrite|rewrit|rephrase|improve|improv|fix|shorten|short|reword|edit|correct|polish|revise|update|updat|updt|make|mak|clean|refine|better|enhance|simplify)\b/i;
 const UPDATE_SUMMARY_VERB_RE = /\b(?:rewrite|rewrit|rephrase|improve|improv|fix|shorten|short|polish|edit|reword|revise|update|updat|change|make|summarize|enhance)\b/i;
-const REMOVE_ENTRY_VERB_RE = /\b(?:remove|remov|rm|delete|delet|drop|cut|take\s+out|clear)\b/i;
+const REMOVE_ENTRY_VERB_RE = /\b(?:remove|remov|rm|delete|delet|drop|cut|take\s+out|clear|hide|omit|rid\s+of|erase|without)\b/i;
 const ADD_SKILL_VERB_RE = /\b(?:add|ad|include|includ|put|append|insert|update|updat)\b/i;
 const SKILL_NOUN_RE = /\b(?:skills?|skils?|tech|tools?|languages?|frameworks?|stack)\b/i;
-const REORDER_VERB_RE = /\b(?:reorder|re-order|arrange|order|move|shift)\b/i;
+const REORDER_VERB_RE = /\b(?:reorder|re-order|arrange|order|move|shift|swap|switch|reverse)\b/i;
 
 const isBoldRequest = (r: string) => hasFuzzyIntent(r, BOLD_VERB_RE, BOLD_WORDS);
 const isUpdateEntryRequest = (r: string) => hasFuzzyIntent(r, UPDATE_ENTRY_VERB_RE, UPDATE_ENTRY_WORDS);
@@ -413,7 +415,7 @@ export function checkedPatches(
       )).toLowerCase();
       if (!phrases.every(p => sectionCorpus.includes(normalizeWs(stripBold(p)).toLowerCase()))) return reject('bold_phrase_not_in_section');
       effectiveOps.push({ ...op, sectionHeading: sec.heading, phrases: phrases.map(p => stripBold(p).trim()) });
-    } else if (op.type === 'update_bullet' || op.type === 'add_bullet' || op.type === 'bold_phrases' || op.type === 'update_entry' || op.type === 'remove_entry') {
+    } else if (op.type === 'update_bullet' || op.type === 'add_bullet' || op.type === 'remove_bullet' || op.type === 'update_entry_link' || op.type === 'bold_phrases' || op.type === 'update_entry' || op.type === 'remove_entry') {
       const m = typeof op.targetId === 'string' && /^S(\d+)\.E(\d+)(?:\.B(\d+)|\.(T))?$/.exec(op.targetId);
       if (!m || ids.has(op.targetId!)) return reject('invalid_or_duplicate_target');
       ids.add(op.targetId!);
@@ -439,7 +441,31 @@ export function checkedPatches(
       if (quoted && !text?.includes(quoted)) return reject('quoted_mismatch');
       if (!named && !quoted && base.summary && contains(request,'summary') && !scope) return reject('summary_scope_mismatch');
       if (!named && !ordinalTarget && !scope && !quoted && !general && !request.includes(op.targetId!)) return reject('out_of_scope');
-      if (op.type === 'add_bullet') {
+      if (op.type === 'remove_bullet') {
+        if (!m[3] || m[4] || !isRemoveEntryRequest(request) || !/\b(?:bullet|point|line|item)s?\b/i.test(request)) {
+          return reject('remove_bullet_invalid');
+        }
+        const entryKey = `rm-bullet:S${m[1]}.E${m[2]}`;
+        if (ids.has(entryKey)) return reject('remove_bullet_multiple_same_entry');
+        ids.add(entryKey);
+        const ordinal = request.match(/\b(first|second|third|fourth|fifth|last|\d+)(?:st|nd|rd|th)?\s+(?:bullet|point|line)\b/i);
+        if (ordinal) {
+          const rawOrd = ordinal[1].toLowerCase();
+          const expected = rawOrd === 'last'
+            ? entry.bullets.length - 1
+            : (rawOrd in ORDINAL_MAP ? ORDINAL_MAP[rawOrd] : Number(rawOrd) - 1);
+          if (Number.isInteger(expected) && +m[3] !== expected) return reject('remove_bullet_wrong_ordinal');
+        }
+        effectiveOps.push(op);
+      } else if (op.type === 'update_entry_link') {
+        if (text || typeof op.label !== 'string' || !op.label.trim() || typeof op.url !== 'string' || !op.url.trim()) {
+          return reject('update_entry_link_invalid');
+        }
+        if (!/^(https?:\/\/|mailto:)/i.test(op.url.trim()) || !hasSemanticValue(grounded, op.url.trim(), false)) {
+          return reject('update_entry_link_ungrounded');
+        }
+        effectiveOps.push(op);
+      } else if (op.type === 'add_bullet') {
         if (text || ops.length !== 1 || !isAddBulletRequest(request) || typeof op.text !== 'string') return reject('add_bullet_invalid');
         const cleaned = op.text.trim().replace(/^[•\-*]\s+/, '');
         if (cleaned.length < 8 || cleaned.length > 450 || entry.bullets.length >= 10) return reject('add_bullet_length');
@@ -472,10 +498,8 @@ export function checkedPatches(
       } else if (op.type === 'remove_entry') {
         if (text || ops.length !== 1 || !isRemoveEntryRequest(request)) return reject('remove_entry_invalid');
         if (!ordinalRemove) {
+          if (/\b(?:bullet|point|line)s?\b/i.test(request) && !/\bentry\b/i.test(request)) return reject('remove_entry_is_bullet');
           if (!named) return reject('remove_entry_unnamed');
-          const strippedTrailing = request.trim().replace(/\s+and\s+(?:fit|make|compact|adjust|download|export|save)\b.*$/i, '');
-          const target = strippedTrailing.replace(/^(?:please |pls )?(?:remove|remov|rm|delete|delet|drop|cut) (?:the )?(?:(?:project|experience|certificate|certification|cert|training|entry) (?:at |for )?)?/i, '');
-          if (target === strippedTrailing || target.replace(/[.!]$/, '').toLowerCase() !== entry.title.toLowerCase()) return reject('remove_entry_mismatch');
         }
         effectiveOps.push(op);
       } else {
@@ -504,6 +528,31 @@ export function checkedPatches(
           [field]: value,
         });
       }
+    } else if (op.type === 'reorder_entries') {
+      if (ops.length !== 1 || !isReorderRequest(request) || typeof op.sectionHeading !== 'string' || !Array.isArray(op.order)) {
+        return reject('reorder_entries_invalid');
+      }
+      const sec = base.sections.find((s) => s.kind === 'entries' && s.heading.toLowerCase().includes(normalizeBoldHeading(op.sectionHeading)));
+      if (!sec || sec.kind !== 'entries') return reject('reorder_entries_section_missing');
+      const scope = tokens(sec.heading).some((t) => contains(request, t) || contains(request, t.replace(/s$/, '')));
+      if (!scope) return reject('reorder_entries_out_of_scope');
+      if (op.order.length !== sec.entries.length) return reject('reorder_entries_count');
+      const used = new Set<number>();
+      const canonicalOrder: string[] = [];
+      for (const token of op.order) {
+        const raw = String(token ?? '').trim();
+        let idx = -1;
+        if (/^\d+$/.test(raw)) idx = Number(raw) - 1;
+        else {
+          const target = /^S\d+\.E(\d+)$/.exec(raw);
+          if (target) idx = Number(target[1]);
+          else idx = sec.entries.findIndex((e, i) => !used.has(i) && (e.title.toLowerCase() === raw.toLowerCase() || e.title.toLowerCase().includes(raw.toLowerCase())));
+        }
+        if (idx < 0 || idx >= sec.entries.length || used.has(idx)) return reject('reorder_entries_invalid_permutation');
+        used.add(idx);
+        canonicalOrder.push(sec.entries[idx].title);
+      }
+      effectiveOps.push({ type: 'reorder_entries', sectionHeading: sec.heading, order: canonicalOrder });
     } else if (op.type === 'reorder_sections') {
       if (ops.length !== 1 || !isReorderRequest(request) || !Array.isArray(op.order)) return reject('reorder_invalid');
       if (op.order.length !== base.sections.length || new Set(op.order).size !== op.order.length) return reject('reorder_count');
@@ -527,8 +576,115 @@ export function checkedPatches(
       if (![e.title,e.subtitle,e.location,e.date,e.techStack,...e.bullets].every(value =>
         value === undefined || (typeof value === 'string' && value.trim() && hasVerbatim(grounded, value, allowRagWs)))) return reject('add_entry_ungrounded');
       effectiveOps.push(op);
+    } else if (op.type === 'remove_skill') {
+      if (typeof op.category !== 'string' || typeof op.skill !== 'string' || !isRemoveEntryRequest(request)) {
+        return reject('remove_skill_invalid');
+      }
+      const s = base.sections.find((sec) => sec.kind === 'skills');
+      const catNeedle = op.category.trim().toLowerCase();
+      const row = s?.kind === 'skills'
+        ? (s.skills.find((r) => r.category.toLowerCase() === catNeedle)
+          ?? s.skills.find((r) => r.category.toLowerCase().includes(catNeedle) || catNeedle.includes(r.category.toLowerCase())))
+        : undefined;
+      if (!row || !row.items.toLowerCase().includes(op.skill.trim().toLowerCase())) {
+        return reject('remove_skill_ungrounded');
+      }
+      const rowItems = row.items.split(',').map((i) => i.trim()).filter(Boolean);
+      const reqMatchesCategory = tokens(row.category).some((t) => t.length >= 3 && (contains(request, t) || contains(request, t.replace(/s$/, ''))));
+      if (!contains(request, op.skill) && !(reqMatchesCategory && rowItems.length === 1)) {
+        return reject('remove_skill_ungrounded');
+      }
+      effectiveOps.push({ ...op, category: row.category });
+    } else if (op.type === 'remove_skill_category') {
+      if (typeof op.category !== 'string' || !op.category.trim() || !isRemoveEntryRequest(request)) {
+        return reject('remove_skill_category_invalid');
+      }
+      const s = base.sections.find((sec) => sec.kind === 'skills');
+      if (s?.kind !== 'skills') return reject('remove_skill_category_missing');
+      if (s.skills.length <= 1 && base.sections.length <= 1) return reject('remove_section_last');
+      const catNeedle = op.category.trim().toLowerCase();
+      const matches = s.skills.filter((r) => r.category.toLowerCase() === catNeedle);
+      const loose = matches.length ? matches : s.skills.filter((r) => {
+        const rc = r.category.toLowerCase();
+        return rc.includes(catNeedle) || catNeedle.includes(rc);
+      });
+      const row = loose.length === 1 ? loose[0] : undefined;
+      if (!row) return reject('remove_skill_category_missing');
+      const reqMatchesCategory = tokens(row.category).some((t) => t.length >= 3 && (contains(request, t) || contains(request, t.replace(/s$/, ''))));
+      const reqMatchesItem = row.items.split(',').some((item) => item.trim().length >= 2 && contains(request, item.trim()));
+      if (!reqMatchesCategory && !reqMatchesItem) return reject('remove_skill_category_ungrounded');
+      effectiveOps.push({ ...op, category: row.category });
+    } else if (op.type === 'rename_skill_category') {
+      if (typeof op.category !== 'string' || typeof op.newCategory !== 'string' || !op.newCategory.trim() || !isUpdateEntryRequest(request)) {
+        return reject('rename_skill_category_invalid');
+      }
+      const s = base.sections.find((sec) => sec.kind === 'skills');
+      const catNeedle = op.category.trim().toLowerCase();
+      const row = s?.kind === 'skills'
+        ? (s.skills.find((r) => r.category.toLowerCase() === catNeedle)
+          ?? s.skills.find((r) => r.category.toLowerCase().includes(catNeedle) || catNeedle.includes(r.category.toLowerCase())))
+        : undefined;
+      if (!row || !hasSemanticValue(request, op.newCategory, false)) return reject('rename_skill_category_ungrounded');
+      effectiveOps.push({ ...op, category: row.category });
+    } else if (op.type === 'remove_section') {
+      if (typeof op.sectionHeading !== 'string' || !op.sectionHeading.trim() || !isRemoveEntryRequest(request)) {
+        return reject('remove_section_invalid');
+      }
+      if (base.sections.length <= 1) return reject('remove_section_last');
+      const sec = base.sections.find((s) => s.heading.toLowerCase() === op.sectionHeading.trim().toLowerCase())
+        ?? base.sections.find((s) => s.heading.toLowerCase().includes(normalizeBoldHeading(op.sectionHeading)));
+      if (!sec) return reject('remove_section_missing');
+      const reqMatches = tokens(sec.heading).some((t) => t.length >= 3 && (contains(request, t) || contains(request, t.replace(/s$/, ''))));
+      if (!reqMatches) return reject('remove_section_ungrounded');
+      effectiveOps.push({ ...op, sectionHeading: sec.heading });
+    } else if (op.type === 'remove_contact') {
+      if (typeof op.label !== 'string' || !op.label.trim() || !isRemoveEntryRequest(request)) {
+        return reject('remove_contact_invalid');
+      }
+      const needle = op.label.trim().toLowerCase();
+      const contact = base.contacts.find((c) => c.label.toLowerCase() === needle || c.label.toLowerCase().includes(needle));
+      if (!contact) return reject('remove_contact_missing');
+      const lbl = contact.label.toLowerCase();
+      const aliasHit = contains(request, contact.label)
+        || (/mobile|phone/.test(lbl) && /\b(?:mobile|phone|number|contact|cell|tel)\b/i.test(request))
+        || (/mail/.test(lbl) && /\b(?:e-?mail|mail)\b/i.test(request))
+        || (/linkedin/.test(lbl) && /\blinkedin\b/i.test(request))
+        || (/github/.test(lbl) && /\bgithub\b/i.test(request));
+      if (!aliasHit) return reject('remove_contact_ungrounded');
+      effectiveOps.push({ ...op, label: contact.label });
+    } else if (op.type === 'update_name') {
+      if (typeof op.name !== 'string' || !op.name.trim() || op.name.trim().length > 100 || !isUpdateEntryRequest(request)) {
+        return reject('update_name_invalid');
+      }
+      if (!hasSemanticValue(request, op.name, false)) return reject('update_name_ungrounded');
+      effectiveOps.push(op);
+    } else if (op.type === 'add_skill_category') {
+      if (typeof op.category !== 'string' || typeof op.items !== 'string' || !isAddSkillRequest(request) || !hasSkillNoun(request)) {
+        return reject('add_skill_category_invalid');
+      }
+      const category = op.category.trim();
+      const items = op.items.split(',').map((i) => i.trim()).filter(Boolean);
+      if (!category || !items.length || op.items.length > 320 || !contains(grounded, category) || !items.every((i) => contains(grounded, i))) {
+        return reject('add_skill_category_ungrounded');
+      }
+      effectiveOps.push(op);
+    } else if (op.type === 'update_contact') {
+      if (typeof op.label !== 'string' || typeof op.value !== 'string' || !op.label.trim() || !op.value.trim()) {
+        return reject('update_contact_invalid');
+      }
+      if (!isUpdateEntryRequest(request) && !isAddSkillRequest(request)) return reject('update_contact_no_verb');
+      if (!hasSemanticValue(grounded, op.value, false)) return reject('update_contact_ungrounded');
+      if (op.url && !hasSemanticValue(grounded, op.url, false)) return reject('update_contact_url_ungrounded');
+      effectiveOps.push(op);
+    } else if (op.type === 'rename_section') {
+      if (typeof op.sectionHeading !== 'string' || typeof op.newHeading !== 'string' || !op.newHeading.trim() || !isUpdateEntryRequest(request)) {
+        return reject('rename_section_invalid');
+      }
+      const sec = base.sections.find((s) => s.heading.toLowerCase().includes(normalizeBoldHeading(op.sectionHeading)));
+      if (!sec || !hasSemanticValue(request, op.newHeading, false)) return reject('rename_section_ungrounded');
+      effectiveOps.push({ ...op, sectionHeading: sec.heading });
     } else if (op.type === 'upsert_skill') {
-      if (ops.length !== 1 || typeof op.items !== 'string' || typeof op.category !== 'string' ||
+      if (typeof op.items !== 'string' || typeof op.category !== 'string' ||
           !isAddSkillRequest(request) || !hasSkillNoun(request)) return reject('upsert_skill_invalid');
       const s = base.sections.find(s => s.kind === 'skills');
       if (s?.kind !== 'skills' || (op.sectionHeading && op.sectionHeading !== s.heading)) return reject('upsert_skill_section');

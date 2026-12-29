@@ -161,19 +161,25 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+function stripCitationMarkers(text: string): string {
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+    .map((part, idx) => (
+      idx % 2 === 1
+        ? part
+        : part
+          .replace(/[ \t]*\[\s*\d+(?:\s*[-–,]\s*\d+)*\s*\](?=[ \t.,;:!?)]|$)/g, '')
+          .replace(/[ \t]+([.,;:!?])/g, '$1')
+    ))
+    .join('');
+}
+
 function exportConversationMarkdown(sectionLabel: string, turns: Turn[]) {
   const lines = [`# DocSamvaad — ${sectionLabel}`, ''];
   for (const turn of turns) {
     lines.push(`## Q: ${turn.question}`, '');
     if (turn.answer) {
-      lines.push(turn.answer.text, '');
-      if (turn.answer.citations.length) {
-        lines.push('**Sources:**');
-        turn.answer.citations.forEach((c, idx) => {
-          lines.push(`${idx + 1}. *${c.document}* (Page ${c.page}) — "${c.excerpt.slice(0, 260)}${c.excerpt.length > 260 ? '…' : ''}"`);
-        });
-        lines.push('');
-      }
+      lines.push(stripCitationMarkers(turn.answer.text), '');
     }
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
@@ -639,16 +645,13 @@ export function Workspace({
   async function saveTurnToHistory(target: ActiveChatSection, id: string, question: string, answer: Answer) {
     setError(target);
     try {
-      const citationLines = answer.citations.length
-        ? '\n\n**Sources:**\n' + answer.citations.map((c, idx) => `${idx + 1}. *${c.document}* (Page ${c.page})`).join('\n')
-        : '';
       const response = await fetch('/api/history', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           kind: 'note',
           title: question.slice(0, 120),
-          content: answer.text + citationLines,
+          content: stripCitationMarkers(answer.text),
           metadata: { sourceWorkspace: 'Notes chat' },
         }),
       });
@@ -737,7 +740,7 @@ export function Workspace({
           useUploadedPdf: !tailored?.resumeData && activeMode !== 'preserve' && Boolean(resumeName) && !resumeEdited,
           useRag: ragEnabled ? true : undefined,
           workspaceSummary: {
-            notesDocs: chats.notes.documents.map((d) => d.name),
+            notesDocs: [],
             hasSavedResume: Boolean(resumeName),
           },
         }),
@@ -1315,10 +1318,8 @@ export function Workspace({
                           </div>}
                         </div>
                       )}
-                      {activeChat.turns.map(({ id, question, answer, streamingText, streamingCitations, rewrittenQuery }) => {
-                        const citations = answer?.citations ?? streamingCitations ?? [];
+                      {activeChat.turns.map(({ id, question, answer, streamingText }) => {
                         const displayedText = answer?.text ?? streamingText ?? '';
-                        const rewriteLabel = answer?.rewrittenQuery ?? rewrittenQuery;
                         return (
                           <div key={id} className="turn">
                             <div className="user-message">{question}</div>
@@ -1326,11 +1327,6 @@ export function Workspace({
                               <div className="answer-heading-row">
                                 <div className="answer-heading">
                                   <BookOpen size={16} /> DocSamvaad
-                                  {answer && (
-                                    <span className={answer.mode === 'generated' ? 'mode-pill generated' : 'mode-pill excerpts'}>
-                                      {answer.mode === 'generated' ? 'AI summary' : 'Source excerpts'}
-                                    </span>
-                                  )}
                                 </div>
                                 {answer && (
                                   <div className="header-actions">
@@ -1348,58 +1344,17 @@ export function Workspace({
                                       className="icon-button"
                                       aria-label="Copy answer"
                                       title="Copy answer"
-                                      onClick={() => copyAnswer(id, answer.text)}
+                                      onClick={() => copyAnswer(id, stripCitationMarkers(answer.text))}
                                     >
                                       {copiedId === id ? <Check size={14} /> : <Copy size={14} />}
                                     </button>
                                   </div>
                                 )}
                               </div>
-                              {rewriteLabel && (
-                                <p className="rewrite-hint">Searched as: “{rewriteLabel}”</p>
-                              )}
                               {answer || displayedText ? (
                                 <>
-                                  <MarkdownAnswer text={displayedText} turnId={id} maxCitations={citations.length} />
+                                  <MarkdownAnswer text={stripCitationMarkers(displayedText)} turnId={id} maxCitations={0} />
                                   {!answer && <span className="stream-cursor" aria-hidden="true" />}
-                                  {citations.map((citation, sourceIndex) => {
-                                    const doc = activeChat.documents.find(({ id: docId }) => docId === citation.documentId);
-                                    return (
-                                      <details
-                                        className="source"
-                                        key={sourceIndex}
-                                        id={`${id}-${sourceIndex + 1}`}
-                                        open={answer?.mode === 'excerpts' || undefined}
-                                      >
-                                        <summary>
-                                          <span className="source-number">{sourceIndex + 1}</span>
-                                          <span>{citation.document}</span>
-                                          <span className="page-pill">Page {citation.page}</span>
-                                          {!doc && <span className="removed-pill">Removed</span>}
-                                        </summary>
-                                        <blockquote>{citation.excerpt}</blockquote>
-                                        {doc?.hasPdf && (
-                                          <div className="source-actions">
-                                            <button
-                                              type="button"
-                                              className="link-button"
-                                              onClick={() => setPreview({ documentId: doc.id, name: doc.name, page: citation.page })}
-                                            >
-                                              <Eye size={14} /> Preview page {citation.page}
-                                            </button>
-                                            <a
-                                              className="source-link"
-                                              href={`/api/document/${doc.id}#page=${citation.page}`}
-                                              target="_blank"
-                                              rel="noreferrer"
-                                            >
-                                              Open tab <ArrowRight size={13} />
-                                            </a>
-                                          </div>
-                                        )}
-                                      </details>
-                                    );
-                                  })}
                                 </>
                               ) : (
                                 <p>Searching your sources…</p>

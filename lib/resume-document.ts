@@ -739,7 +739,19 @@ export type ResumePatchOp =
   }
   | { type: 'add_entry'; sectionHeading: string; entry: ResumeEntry; position?: 'top' | 'bottom' }
   | { type: 'remove_entry'; targetId?: string; sectionHeading?: string; entryTitle: string }
-  | { type: 'reorder_sections'; order: string[] };
+  | { type: 'reorder_sections'; order: string[] }
+  | { type: 'reorder_entries'; sectionHeading: string; order: string[] }
+  | { type: 'remove_bullet'; targetId: string }
+  | { type: 'remove_skill'; category: string; skill: string; sectionHeading?: string }
+  | { type: 'remove_skill_category'; category: string; sectionHeading?: string }
+  | { type: 'rename_skill_category'; category: string; newCategory: string; sectionHeading?: string }
+  | { type: 'add_skill_category'; category: string; items: string; sectionHeading?: string }
+  | { type: 'remove_section'; sectionHeading: string }
+  | { type: 'update_contact'; label: string; value: string; url?: string }
+  | { type: 'remove_contact'; label: string }
+  | { type: 'update_name'; name: string }
+  | { type: 'rename_section'; sectionHeading: string; newHeading: string }
+  | { type: 'update_entry_link'; targetId: string; label: string; url: string };
 
 export type ResumeIndexLine = {
   id: string;
@@ -862,7 +874,9 @@ export function applyResumePatches(
   base: StructuredResume,
   ops: ResumePatchOp[],
 ): { resumeData: StructuredResume; applied: number } {
+  let name = base.name;
   let summary = base.summary;
+  const contacts: ResumeContact[] = base.contacts.map((c) => ({ ...c }));
   const sections: ResumeSection[] = base.sections.map((sec) => (
     sec.kind === 'skills'
       ? { ...sec, skills: sec.skills.map((row) => ({ ...row })) }
@@ -1078,6 +1092,170 @@ export function applyResumePatches(
           }
         }
       }
+    } else if (op.type === 'reorder_entries' && typeof op.sectionHeading === 'string' && Array.isArray(op.order)) {
+      const sec = sections.find((s): s is Extract<ResumeSection, { kind: 'entries' }> => (
+        s.kind === 'entries' && matchesHeading(s.heading, op.sectionHeading)
+      ));
+      if (!sec || op.order.length !== sec.entries.length) continue;
+      const picked: ResumeEntry[] = [];
+      const used = new Set<number>();
+      let valid = true;
+      for (const token of op.order) {
+        const raw = String(token).trim();
+        let idx = -1;
+        if (/^\d+$/.test(raw)) {
+          idx = Number(raw) - 1;
+        } else {
+          idx = sec.entries.findIndex((e, i) => !used.has(i) && matchesTitle(e.title, raw));
+        }
+        if (idx < 0 || idx >= sec.entries.length || used.has(idx)) {
+          valid = false;
+          break;
+        }
+        used.add(idx);
+        picked.push(sec.entries[idx]);
+      }
+      if (valid && picked.length === sec.entries.length) {
+        sec.entries = picked;
+        applied += 1;
+      }
+    } else if (op.type === 'remove_bullet' && typeof op.targetId === 'string') {
+      const target = parseEntryTarget(op.targetId);
+      if (target && !target.isTech && target.bIdx !== undefined) {
+        const sec = sections[target.sIdx];
+        const entry = sec && sec.kind === 'entries' ? sec.entries[target.eIdx] : undefined;
+        if (entry && target.bIdx >= 0 && target.bIdx < entry.bullets.length) {
+          entry.bullets.splice(target.bIdx, 1);
+          applied += 1;
+        }
+      }
+    } else if (op.type === 'remove_skill' && typeof op.category === 'string' && typeof op.skill === 'string') {
+      const sec = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => (
+        s.kind === 'skills' && matchesHeading(s.heading, op.sectionHeading)
+      ));
+      const catLower = op.category.trim().toLowerCase();
+      const row = sec?.skills.find((r) => r.category.toLowerCase() === catLower)
+        ?? sec?.skills.find((r) => matchesTitle(r.category, op.category));
+      const needle = op.skill.trim().toLowerCase();
+      if (sec && row && needle) {
+        const parts = row.items.split(',').map((s) => s.trim()).filter(Boolean);
+        const nextParts = parts.filter((s) => stripInlineBold(s).toLowerCase() !== needle);
+        if (nextParts.length < parts.length) {
+          if (nextParts.length) row.items = nextParts.join(', ');
+          else {
+            sec.skills = sec.skills.filter((r) => r !== row);
+            if (!sec.skills.length && sections.length > 1) {
+              const sIdx = sections.indexOf(sec);
+              if (sIdx >= 0) sections.splice(sIdx, 1);
+            }
+          }
+          applied += 1;
+        }
+      }
+    } else if (op.type === 'remove_skill_category' && typeof op.category === 'string') {
+      const sec = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => (
+        s.kind === 'skills' && matchesHeading(s.heading, op.sectionHeading)
+      ));
+      const row = sec?.skills.find((r) => r.category.toLowerCase() === op.category.trim().toLowerCase())
+        ?? sec?.skills.find((r) => matchesTitle(r.category, op.category));
+      if (sec && row && (sec.skills.length > 1 || sections.length > 1)) {
+        sec.skills = sec.skills.filter((r) => r !== row);
+        if (!sec.skills.length && sections.length > 1) {
+          const sIdx = sections.indexOf(sec);
+          if (sIdx >= 0) sections.splice(sIdx, 1);
+        }
+        applied += 1;
+      }
+    } else if (op.type === 'rename_skill_category' && typeof op.category === 'string' && typeof op.newCategory === 'string') {
+      const nextCat = op.newCategory.trim().replace(/:+\s*$/, '').slice(0, 50);
+      const sec = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => (
+        s.kind === 'skills' && matchesHeading(s.heading, op.sectionHeading)
+      ));
+      const row = sec?.skills.find((r) => r.category.toLowerCase() === op.category.trim().toLowerCase())
+        ?? sec?.skills.find((r) => matchesTitle(r.category, op.category));
+      if (row && nextCat) {
+        row.category = nextCat;
+        applied += 1;
+      }
+    } else if (op.type === 'remove_section' && typeof op.sectionHeading === 'string') {
+      const idx = sections.findIndex((s) => matchesHeading(s.heading, op.sectionHeading));
+      if (idx >= 0 && sections.length > 1) {
+        sections.splice(idx, 1);
+        applied += 1;
+      }
+    } else if (op.type === 'remove_contact' && typeof op.label === 'string') {
+      const needle = op.label.trim().toLowerCase();
+      const idx = contacts.findIndex((c) => c.label.toLowerCase() === needle || normalizeLoose(c.label).includes(normalizeLoose(needle)));
+      if (idx >= 0) {
+        contacts.splice(idx, 1);
+        applied += 1;
+      }
+    } else if (op.type === 'update_name' && typeof op.name === 'string') {
+      const nextName = op.name.trim().slice(0, 100);
+      if (nextName) {
+        name = nextName;
+        applied += 1;
+      }
+    } else if (op.type === 'add_skill_category' && typeof op.category === 'string' && typeof op.items === 'string') {
+      const category = op.category.trim().replace(/:+\s*$/, '').slice(0, 50);
+      const items = op.items.trim().slice(0, 320);
+      if (category && items) {
+        let skillsSec = sections.find((s): s is Extract<ResumeSection, { kind: 'skills' }> => (
+          s.kind === 'skills' && matchesHeading(s.heading, op.sectionHeading)
+        ));
+        if (!skillsSec) {
+          skillsSec = { kind: 'skills', heading: op.sectionHeading?.trim() || 'SKILLS', skills: [] };
+          sections.unshift(skillsSec);
+        }
+        const existing = skillsSec.skills.find((r) => r.category.toLowerCase() === category.toLowerCase());
+        if (existing) {
+          const existingSet = new Set(existing.items.split(',').map((s) => s.trim().toLowerCase()));
+          const additions = items.split(',').map((s) => s.trim()).filter((s) => s && !existingSet.has(s.toLowerCase()));
+          if (additions.length) {
+            existing.items = `${existing.items}, ${additions.join(', ')}`.slice(0, 320);
+            applied += 1;
+          }
+        } else {
+          skillsSec.skills.push({ category, items });
+          applied += 1;
+        }
+      }
+    } else if (op.type === 'update_contact' && typeof op.label === 'string' && typeof op.value === 'string') {
+      const label = op.label.trim().slice(0, 40);
+      const value = op.value.trim().slice(0, 140);
+      const validUrl = safeUrl(op.url ?? value);
+      if (label && value) {
+        const existing = contacts.find((c) => c.label.toLowerCase() === label.toLowerCase());
+        if (existing) {
+          existing.value = value;
+          if (op.url !== undefined || existing.url) existing.url = validUrl;
+        } else {
+          contacts.push({ label, value, ...(validUrl ? { url: validUrl } : {}) });
+        }
+        applied += 1;
+      }
+    } else if (op.type === 'rename_section' && typeof op.sectionHeading === 'string' && typeof op.newHeading === 'string') {
+      const nextHeading = op.newHeading.trim().slice(0, 60);
+      const sec = sections.find((s) => matchesHeading(s.heading, op.sectionHeading));
+      if (sec && nextHeading) {
+        sec.heading = nextHeading;
+        applied += 1;
+      }
+    } else if (op.type === 'update_entry_link' && typeof op.targetId === 'string' && typeof op.label === 'string' && typeof op.url === 'string') {
+      const target = parseEntryTarget(op.targetId);
+      const label = op.label.trim().slice(0, 40);
+      const validUrl = safeUrl(op.url);
+      if (target && !target.isTech && target.bIdx === undefined && label && validUrl) {
+        const sec = sections[target.sIdx];
+        const entry = sec && sec.kind === 'entries' ? sec.entries[target.eIdx] : undefined;
+        if (entry) {
+          entry.links = entry.links ? [...entry.links] : [];
+          const existing = entry.links.find((l) => l.label.toLowerCase() === label.toLowerCase());
+          if (existing) existing.url = validUrl;
+          else if (entry.links.length < 4) entry.links.push({ label, url: validUrl });
+          applied += 1;
+        }
+      }
     } else if (op.type === 'reorder_sections' && Array.isArray(op.order)) {
       const order = op.order.map((h) => String(h).toLowerCase().trim()).filter(Boolean);
       const rank = (heading: string) => {
@@ -1090,7 +1268,7 @@ export function applyResumePatches(
   }
 
   return {
-    resumeData: { ...base, summary, sections },
+    resumeData: { ...base, name, contacts, summary, sections },
     applied,
   };
 }

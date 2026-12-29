@@ -105,7 +105,12 @@ export async function searchAllDocuments(userId: string, query: string, limit = 
 /**
  * Searches saved History CVs and notes so the AI Assistant can reuse prior projects, bullets, and notes.
  */
-export async function searchSavedHistory(userId: string, query: string, limit = 4): Promise<HistorySearchMatch[]> {
+export async function searchSavedHistory(
+  userId: string,
+  query: string,
+  limit = 4,
+  kindFilter?: 'resume' | 'note',
+): Promise<HistorySearchMatch[]> {
   const tokens = query
     .toLowerCase()
     .split(/[^a-z0-9+#.]+/)
@@ -114,30 +119,53 @@ export async function searchSavedHistory(userId: string, query: string, limit = 
 
   try {
     if (!tokens.length) {
-      const recent = await database().query<HistorySearchMatch>(
-        `SELECT id, kind, title, left(content, 500) AS excerpt, created_at AS "createdAt"
-         FROM saved_item
-         WHERE user_id = $1
-         ORDER BY created_at DESC
-         LIMIT $2`,
-        [userId, limit],
-      );
+      const recent = kindFilter
+        ? await database().query<HistorySearchMatch>(
+          `SELECT id, kind, title, left(content, 500) AS excerpt, created_at AS "createdAt"
+           FROM saved_item
+           WHERE user_id = $1 AND kind = $2
+           ORDER BY created_at DESC
+           LIMIT $3`,
+          [userId, kindFilter, limit],
+        )
+        : await database().query<HistorySearchMatch>(
+          `SELECT id, kind, title, left(content, 500) AS excerpt, created_at AS "createdAt"
+           FROM saved_item
+           WHERE user_id = $1
+           ORDER BY created_at DESC
+           LIMIT $2`,
+          [userId, limit],
+        );
       return recent.rows;
     }
 
     const patterns = tokens.map((t) => `%${t}%`);
-    const result = await database().query<HistorySearchMatch>(
-      `SELECT id, kind, title, left(content, 650) AS excerpt, created_at AS "createdAt"
-       FROM saved_item
-       WHERE user_id = $1
-         AND (
-           lower(title) LIKE ANY($2::text[])
-           OR lower(content) LIKE ANY($2::text[])
-         )
-       ORDER BY created_at DESC
-       LIMIT $3`,
-      [userId, patterns, limit],
-    );
+    const result = kindFilter
+      ? await database().query<HistorySearchMatch>(
+        `SELECT id, kind, title, left(content, 650) AS excerpt, created_at AS "createdAt"
+         FROM saved_item
+         WHERE user_id = $1
+           AND kind = $4
+           AND (
+             lower(title) LIKE ANY($2::text[])
+             OR lower(content) LIKE ANY($2::text[])
+           )
+         ORDER BY created_at DESC
+         LIMIT $3`,
+        [userId, patterns, limit, kindFilter],
+      )
+      : await database().query<HistorySearchMatch>(
+        `SELECT id, kind, title, left(content, 650) AS excerpt, created_at AS "createdAt"
+         FROM saved_item
+         WHERE user_id = $1
+           AND (
+             lower(title) LIKE ANY($2::text[])
+             OR lower(content) LIKE ANY($2::text[])
+           )
+         ORDER BY created_at DESC
+         LIMIT $3`,
+        [userId, patterns, limit],
+      );
     return result.rows;
   } catch {
     // Gracefully skip if saved_item table hasn't been initialized yet.
@@ -186,12 +214,19 @@ export async function recentTurnsFor(userId: string, workspace: ChatSection, lim
   return result.rows;
 }
 
-export async function documentSources(
+export type DocumentRetrievalResult = {
+  citations: Citation[];
+  hasVector: boolean;
+  bestDistance: number | null;
+  hasLexicalMatch: boolean;
+};
+
+export async function documentSourcesWithMeta(
   userId: string,
   workspace: ChatSection,
   question: string,
   documentIds?: string[],
-) {
+): Promise<DocumentRetrievalResult> {
   const model = embeddingModel();
   const hasFilter = Boolean(documentIds?.length);
   const filterIds = hasFilter ? documentIds! : null;
@@ -213,54 +248,119 @@ export async function documentSources(
       409,
     );
   }
-  const [embedding] = await embeddings([question], 'query', model);
-  const result = await database().query<Citation>(
-    `WITH scoped_chunks AS MATERIALIZED (
-      SELECT d.name AS document, d.id AS document_id, c.position, c.page, c.excerpt, c.embedding, c.search_vector
-      FROM study_chunk c JOIN study_document d ON d.id = c.document_id
-      WHERE d.user_id = $1 AND d.workspace = $2 AND c.embedding_model = $3
-        AND ($6::uuid[] IS NULL OR d.id = ANY($6::uuid[]))
-    ), lexical_query AS (
-      SELECT string_agg(quote_literal(lexeme), ' | ')::tsquery AS query
-      FROM unnest(tsvector_to_array(to_tsvector('english', $5))) AS terms(lexeme)
-    ), dense_candidates AS (
-      SELECT document_id, position, embedding <=> $4::vector AS distance
-      FROM scoped_chunks
-      WHERE embedding <=> $4::vector < 1
-      ORDER BY distance, document_id, position
-      LIMIT 18
-    ), lexical_candidates AS (
-      SELECT document_id, position, ts_rank_cd(search_vector, query) AS score
-      FROM scoped_chunks
-      CROSS JOIN lexical_query
-      WHERE query IS NOT NULL AND search_vector @@ query
-      ORDER BY score DESC, document_id, position
-      LIMIT 18
-    ), dense_ranked AS (
-      SELECT document_id, position, row_number() OVER (ORDER BY distance, document_id, position) AS rank
-      FROM dense_candidates
-    ), lexical_ranked AS (
-      SELECT document_id, position, row_number() OVER (ORDER BY score DESC, document_id, position) AS rank
-      FROM lexical_candidates
-    ), fused AS (
-      SELECT document_id, position,
-        COALESCE(1.0 / (60 + dense_ranked.rank), 0) +
-        COALESCE(1.0 / (60 + lexical_ranked.rank), 0) AS score,
-        lexical_ranked.rank AS lexical_rank, dense_ranked.rank AS dense_rank
-      FROM dense_ranked FULL JOIN lexical_ranked USING (document_id, position)
-    ), best_per_page AS (
-      SELECT DISTINCT ON (c.document_id, c.page)
-        c.document, c.document_id, c.page, c.excerpt, f.score, f.lexical_rank, f.dense_rank
-      FROM fused f JOIN scoped_chunks c USING (document_id, position)
-      ORDER BY c.document_id, c.page, f.score DESC, f.lexical_rank, f.dense_rank, c.position
-    )
-    SELECT document, document_id AS "documentId", page, excerpt
-    FROM best_per_page
-    ORDER BY score DESC, lexical_rank, dense_rank, document_id, page
-    LIMIT 6`,
-    [userId, workspace, model, embedding, question, filterIds],
+  let embedding: string | null = null;
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      [embedding] = await embed([question], 'query', model);
+    } catch {
+      console.warn('Notes embedding unavailable; falling back to PostgreSQL lexical search.');
+      embedding = null;
+    }
+  }
+
+  if (embedding) {
+    const result = await database().query<Citation & { distance: number | null; lexicalRank: number | null }>(
+      `WITH scoped_chunks AS MATERIALIZED (
+        SELECT d.name AS document, d.id AS document_id, c.position, c.page, c.excerpt, c.embedding, c.search_vector
+        FROM study_chunk c JOIN study_document d ON d.id = c.document_id
+        WHERE d.user_id = $1 AND d.workspace = $2 AND c.embedding_model = $3
+          AND ($6::uuid[] IS NULL OR d.id = ANY($6::uuid[]))
+      ), lexical_query AS (
+        SELECT string_agg(quote_literal(lexeme), ' | ')::tsquery AS query
+        FROM unnest(tsvector_to_array(to_tsvector('english', $5))) AS terms(lexeme)
+      ), dense_candidates AS (
+        SELECT document_id, position, embedding <=> $4::vector AS distance
+        FROM scoped_chunks
+        WHERE embedding <=> $4::vector < 1
+        ORDER BY distance, document_id, position
+        LIMIT 24
+      ), lexical_candidates AS (
+        SELECT document_id, position, ts_rank_cd(search_vector, query) AS score
+        FROM scoped_chunks
+        CROSS JOIN lexical_query
+        WHERE query IS NOT NULL AND search_vector @@ query
+        ORDER BY score DESC, document_id, position
+        LIMIT 24
+      ), dense_ranked AS (
+        SELECT document_id, position, distance, row_number() OVER (ORDER BY distance, document_id, position) AS rank
+        FROM dense_candidates
+      ), lexical_ranked AS (
+        SELECT document_id, position, row_number() OVER (ORDER BY score DESC, document_id, position) AS rank
+        FROM lexical_candidates
+      ), fused AS (
+        SELECT document_id, position,
+          COALESCE(1.0 / (60 + dense_ranked.rank), 0) +
+          COALESCE(1.0 / (60 + lexical_ranked.rank), 0) AS score,
+          lexical_ranked.rank AS lexical_rank, dense_ranked.rank AS dense_rank,
+          dense_ranked.distance AS distance
+        FROM dense_ranked FULL JOIN lexical_ranked USING (document_id, position)
+      ), ranked_per_page AS (
+        SELECT c.document, c.document_id, c.page, c.excerpt, f.score, f.lexical_rank, f.dense_rank, f.distance,
+          row_number() OVER (
+            PARTITION BY c.document_id, c.page
+            ORDER BY f.score DESC, f.lexical_rank, f.dense_rank, c.position
+          ) AS page_rank
+        FROM fused f JOIN scoped_chunks c USING (document_id, position)
+      )
+      SELECT document, document_id AS "documentId", page, excerpt, distance, lexical_rank AS "lexicalRank"
+      FROM ranked_per_page
+      WHERE page_rank <= 2
+      ORDER BY score DESC, lexical_rank, dense_rank, document_id, page, page_rank
+      LIMIT 8`,
+      [userId, workspace, model, embedding, question, filterIds],
+    );
+    if (result.rows.length) {
+      const distances = result.rows.map((r) => r.distance).filter((d): d is number => typeof d === 'number');
+      return {
+        citations: result.rows.map(({ document, documentId, page, excerpt }) => ({ document, documentId, page, excerpt })),
+        hasVector: true,
+        bestDistance: distances.length ? Math.min(...distances) : null,
+        hasLexicalMatch: result.rows.some((r) => r.lexicalRank !== null),
+      };
+    }
+  }
+
+  // Pure PostgreSQL lexical fallback (keeps Notes Chat answering even when embeddings API is down/rate-limited).
+  const lexical = await database().query<Citation>(
+    `WITH lexical_query AS (
+       SELECT string_agg(quote_literal(lexeme), ' | ')::tsquery AS query
+       FROM unnest(tsvector_to_array(to_tsvector('english', $4))) AS terms(lexeme)
+     ), ranked AS (
+       SELECT d.name AS document, d.id AS document_id, c.page, c.excerpt, c.position,
+         ts_rank_cd(c.search_vector, lexical_query.query) AS score
+       FROM study_chunk c
+       JOIN study_document d ON d.id = c.document_id
+       CROSS JOIN lexical_query
+       WHERE d.user_id = $1 AND d.workspace = $2 AND c.embedding_model = $3
+         AND ($5::uuid[] IS NULL OR d.id = ANY($5::uuid[]))
+         AND lexical_query.query IS NOT NULL AND c.search_vector @@ lexical_query.query
+     ), ranked_per_page AS (
+       SELECT document, document_id, page, excerpt, score, position,
+         row_number() OVER (PARTITION BY document_id, page ORDER BY score DESC, position) AS page_rank
+       FROM ranked
+     )
+     SELECT document, document_id AS "documentId", page, excerpt
+     FROM ranked_per_page
+     WHERE page_rank <= 2
+     ORDER BY score DESC, document_id, page, page_rank
+     LIMIT 8`,
+    [userId, workspace, model, question, filterIds],
   );
-  return result.rows;
+  return {
+    citations: lexical.rows,
+    hasVector: Boolean(embedding),
+    bestDistance: null,
+    hasLexicalMatch: lexical.rows.length > 0,
+  };
+}
+
+export async function documentSources(
+  userId: string,
+  workspace: ChatSection,
+  question: string,
+  documentIds?: string[],
+): Promise<Citation[]> {
+  return (await documentSourcesWithMeta(userId, workspace, question, documentIds)).citations;
 }
 
 /**
@@ -273,6 +373,7 @@ export async function sampleChunksForDeck(
   maxChunks = 12,
 ): Promise<Citation[]> {
   const filterIds = documentIds?.length ? documentIds : null;
+  const model = embeddingModel();
   const result = await database().query<Citation>(
     `WITH ranked AS (
        SELECT d.name AS document, d.id AS document_id, c.page, c.excerpt,
@@ -282,6 +383,12 @@ export async function sampleChunksForDeck(
        JOIN study_document d ON d.id = c.document_id
        WHERE d.user_id = $1 AND d.workspace = $2
          AND ($3::uuid[] IS NULL OR d.id = ANY($3::uuid[]))
+         AND (
+           c.embedding_model = $5
+           OR NOT EXISTS (
+             SELECT 1 FROM study_chunk c2 WHERE c2.document_id = d.id AND c2.embedding_model = $5
+           )
+         )
      ),
      spread AS (
        SELECT document, document_id, page, excerpt,
@@ -296,7 +403,7 @@ export async function sampleChunksForDeck(
      FROM spread
      ORDER BY pick_order
      LIMIT $4`,
-    [userId, workspace, filterIds, maxChunks],
+    [userId, workspace, filterIds, maxChunks, model],
   );
   return result.rows;
 }

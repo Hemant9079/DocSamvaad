@@ -4,7 +4,7 @@ import { extractStructuredResume, tailorLatexResume } from '@/lib/gemini';
 import { buildLineDiff, isLatexFontSize, latexToPlainText } from '@/lib/latex';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
-import { enforceRateLimit } from '@/lib/rate-limit';
+import { enforceDailyLimit, enforceRateLimit, parseDailyLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle, renderResumeLatex } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
@@ -24,6 +24,13 @@ async function loadSavedResumePdf(userId: string): Promise<Buffer | undefined> {
 export function POST(request: NextRequest) {
   return privateRoute(request, async (userId) => {
     await enforceRateLimit(userId, { bucket: 'resume-latex', limit: 12, windowSeconds: 600 });
+    const dailyLimit = parseDailyLimit(process.env.RESUME_LATEX_DAILY_LIMIT, 10);
+    await enforceDailyLimit(
+      userId,
+      'resume-latex-daily',
+      dailyLimit,
+      `Daily resume regeneration limit reached (${dailyLimit}/day). Try again after midnight UTC.`,
+    );
     if (Number(request.headers.get('content-length')) > 120_000) {
       throw new RequestError('Input is too large.', 413);
     }

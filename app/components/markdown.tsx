@@ -98,6 +98,55 @@ export function MarkdownAnswer({
       continue;
     }
 
+    // Markdown table: header row + separator row (| --- | --- |) + body rows.
+    const isTableRow = (row: string) => {
+      const trimmed = row.trim();
+      return trimmed.includes('|') && /^\|?.+\|.+\|?$/.test(trimmed);
+    };
+    const isSeparatorRow = (row: string) => (
+      /^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(row.trim())
+    );
+    const splitCells = (row: string) => (
+      row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+    );
+    if (isTableRow(line) && index + 1 < lines.length && isSeparatorRow(lines[index + 1])) {
+      const startIndex = index;
+      const headers = splitCells(line);
+      index += 2;
+      const bodyRows: string[][] = [];
+      while (index < lines.length && lines[index].trim() && isTableRow(lines[index])) {
+        bodyRows.push(splitCells(lines[index]));
+        index += 1;
+      }
+      blocks.push(
+        <div key={`tbl-${startIndex}`} className="md-table-wrap">
+          <table className="md-table">
+            <thead>
+              <tr>
+                {headers.map((cell, ci) => (
+                  <th key={`th-${startIndex}-${ci}`}>
+                    {renderInline(cell, turnId, maxCitations, `th-${startIndex}-${ci}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((cells, ri) => (
+                <tr key={`tr-${startIndex}-${ri}`}>
+                  {headers.map((_, ci) => (
+                    <td key={`td-${startIndex}-${ri}-${ci}`}>
+                      {renderInline(cells[ci] ?? '', turnId, maxCitations, `td-${startIndex}-${ri}-${ci}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
     if (/^[-*]\s+/.test(line.trim())) {
       const items: string[] = [];
       const startIndex = index;
