@@ -4,7 +4,7 @@ import { runResumeAssistant } from '@/lib/gemini';
 import type { AssistantHistoryMessage, AssistantRagSource } from '@/lib/gemini';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
-import { enforceDailyLimit, enforceRateLimit, parseDailyLimit } from '@/lib/rate-limit';
+import { dailyLimits, enforceDailyLimit, enforceRateLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle, validateStructuredResume } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
@@ -104,7 +104,7 @@ export function POST(request: NextRequest) {
     }
 
     try {
-      const dailyLimit = parseDailyLimit(process.env.AI_ASSISTANT_DAILY_LIMIT, 35);
+      const { bucket, limit: dailyLimit } = dailyLimits().edits;
       const result = await runResumeAssistant({
         instruction,
         activeSection,
@@ -125,7 +125,7 @@ export function POST(request: NextRequest) {
         ragSources,
         beforeAiCall: () => enforceDailyLimit(
           userId,
-          'ai-assistant-daily',
+          bucket,
           dailyLimit,
           `Daily AI editing limit reached (${dailyLimit}/day). Quick edits still work — your AI quota resets at midnight UTC.`,
         ),

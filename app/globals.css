@@ -196,7 +196,9 @@ a { color: var(--primary-dark); }
   position: absolute;
   inset: 60px clamp(14px, 2.2vw, 32px) auto auto;
   margin: 0;
-  width: min(260px, 90vw);
+  width: min(300px, 90vw);
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
   padding: 15px;
   background: color-mix(in srgb, var(--surface) 95%, transparent);
   backdrop-filter: blur(14px);
@@ -222,6 +224,18 @@ a { color: var(--primary-dark); }
   transition: background .15s ease, color .15s ease;
 }
 #profile-menu button:hover { background: var(--surface-soft); }
+#profile-menu .usage-chevron { margin-left: auto; }
+#profile-menu button[aria-expanded="true"] .usage-chevron { transform: rotate(180deg); }
+#daily-usage { padding: 4px 10px; font-size: 13px; }
+#daily-usage dl { margin: 0; }
+#daily-usage dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 5px;
+}
+#daily-usage dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #profile-menu button.delete-account:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 .brand { display: flex; align-items: center; gap: 11px; padding-left: 7px; font-size: 20px; font-weight: 750; letter-spacing: -.045em; }
 .brand span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 550; letter-spacing: 0; }

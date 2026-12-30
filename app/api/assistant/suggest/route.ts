@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { suggestAssistantPrompt } from '@/lib/gemini';
 import { privateRoute, RequestError } from '@/lib/private-route';
-import { enforceDailyLimit, enforceRateLimit, parseDailyLimit } from '@/lib/rate-limit';
+import { dailyLimits, enforceDailyLimit, enforceRateLimit } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';   
 export const maxDuration = 15;
@@ -39,7 +39,8 @@ export function POST(request: NextRequest) {
     );
 
     try {
-      await enforceDailyLimit(userId, 'ai-assistant-suggest-daily', parseDailyLimit(process.env.AI_SUGGEST_DAILY_LIMIT, 120));
+      const { bucket, limit } = dailyLimits().suggestions;
+      await enforceDailyLimit(userId, bucket, limit);
       const suggestion = await suggestAssistantPrompt({
         prefix,
         sections: cleanList(payload?.sections, 10),

@@ -30,6 +30,7 @@ import type { PreviewTarget } from './components/pdf-preview';
 import { ResumePanel } from './components/resume-panel';
 import { ThemeToggle } from './components/theme-toggle';
 import { StudyPanel } from './components/study-panel';
+import { DailyUsage } from './components/daily-usage';
 
 const authClient = createAuthClient();
 
@@ -245,6 +246,7 @@ export function Workspace({
   const [loadError, setLoadError] = useState('');
   const [reload, setReload] = useState(0);
   const [signOutError, setSignOutError] = useState('');
+  const [usageOpen, setUsageOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -980,9 +982,12 @@ export function Workspace({
           <button type="button" className="avatar" aria-label="Account menu" popoverTarget="profile-menu" title={name}>
             {initials}
           </button>
-          <div id="profile-menu" popover="auto">
+          <div id="profile-menu" popover="auto" onToggle={event => {
+            if (event.newState === 'closed') setUsageOpen(false);
+          }}>
             <strong>{name}</strong>
             <small>{email}</small>
+            <DailyUsage open={usageOpen} onToggle={() => setUsageOpen(!usageOpen)} />
             <button onClick={() => void signOut()}><LogOut size={16} /> Sign out</button>
             <button className="delete-account" onClick={() => deleteDialog.current?.showModal()}>Delete Account</button>
           </div>

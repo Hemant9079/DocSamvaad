@@ -4,7 +4,7 @@ import { extractStructuredResume, tailorLatexResume } from '@/lib/gemini';
 import { buildLineDiff, isLatexFontSize, latexToPlainText } from '@/lib/latex';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
-import { enforceDailyLimit, enforceRateLimit, parseDailyLimit } from '@/lib/rate-limit';
+import { dailyLimits, enforceDailyLimit, enforceRateLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle, renderResumeLatex } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
@@ -74,10 +74,10 @@ export function POST(request: NextRequest) {
       throw new RequestError('Select at least one missing skill or keyword you actually know.', 400);
     }
 
-    const dailyLimit = parseDailyLimit(process.env.RESUME_LATEX_DAILY_LIMIT, 10);
+    const { bucket, limit: dailyLimit } = dailyLimits().regenerations;
     await enforceDailyLimit(
       userId,
-      'resume-latex-daily',
+      bucket,
       dailyLimit,
       `Daily resume regeneration limit reached (${dailyLimit}/day). Try again after midnight UTC.`,
     );

@@ -1,6 +1,36 @@
 import { database } from './db';
 import { RequestError } from './private-route';
-export { parseDailyLimit } from './study';
+import { parseDailyLimit } from './study';
+
+const daySeconds = 86_400;
+
+export function dailyLimits() {
+  return {
+    edits: { bucket: 'ai-assistant-daily', limit: parseDailyLimit(process.env.AI_ASSISTANT_DAILY_LIMIT, 35) },
+    regenerations: { bucket: 'resume-latex-daily', limit: parseDailyLimit(process.env.RESUME_LATEX_DAILY_LIMIT, 10) },
+    suggestions: { bucket: 'ai-assistant-suggest-daily', limit: parseDailyLimit(process.env.AI_SUGGEST_DAILY_LIMIT, 120) },
+  };
+}
+
+export async function dailyUsage(userId: string) {
+  const limits = dailyLimits();
+  const dayMs = daySeconds * 1000;
+  const start = Math.floor(Date.now() / dayMs) * dayMs;
+  const { rows } = await database().query<{ bucket: string; count: number }>(
+    `SELECT bucket, count FROM api_rate_limit
+     WHERE user_id = $1 AND window_start = $2 AND bucket = ANY($3::text[])`,
+    [userId, new Date(start).toISOString(), Object.values(limits).map(item => item.bucket)],
+  );
+  const counts = new Map(rows.map(row => [row.bucket, row.count]));
+  return {
+    resetsAt: new Date(start + dayMs).toISOString(),
+    limits: Object.entries(limits).map(([key, { bucket, limit }]) => ({
+      key,
+      limit,
+      remaining: Math.max(0, limit - (counts.get(bucket) ?? 0)),
+    })),
+  };
+}
 
 type RateLimitOptions = {
   bucket: string;
@@ -52,7 +82,7 @@ export function enforceDailyLimit(
   return enforceRateLimit(userId, {
     bucket,
     limit,
-    windowSeconds: 86_400,
+    windowSeconds: daySeconds,
     message: message ?? `Daily limit reached (${limit}/day). Please try again after midnight UTC.`,
   });
 }
