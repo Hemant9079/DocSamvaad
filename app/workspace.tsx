@@ -754,6 +754,7 @@ export function Workspace({
 
       const data = await response.json() as {
         reply: string;
+        proposalId?: string;
         changes?: string[];
         originalResume?: StructuredResume;
         updatedResume?: StructuredResume;
@@ -780,7 +781,22 @@ export function Workspace({
           data.download && 'Applying will export the selected result to ' + data.download + '.',
         ].filter(Boolean).join(' ');
         if (revision !== versionRef.current) throw new Error('The CV changed while processing. Please retry the edit.');
-        const accepted = await requestReview(plan.changes, note);
+        let selected: ReturnType<typeof plan.apply> | undefined;
+        const accepted = await requestReview(plan.changes, note, async selection => {
+          if (revision !== versionRef.current) throw new Error('The CV changed during review. Please retry the edit.');
+          selected = plan.apply(selection);
+          if (data.proposalId) {
+            const confirmation = await fetch('/api/assistant/apply', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ proposalId: data.proposalId }),
+            });
+            if (!confirmation.ok) {
+              const failure = await confirmation.json().catch(() => ({}));
+              throw new Error(failure.error || 'Could not apply changes. Try again.');
+            }
+          }
+        });
         if (!accepted.length) {
           setAssistantMessages(messages => [...messages, {
             id: crypto.randomUUID(), role: 'assistant', text: plan.changes.length ? 'Changes discarded.' : 'No changes to review.',
@@ -788,8 +804,7 @@ export function Workspace({
           }]);
           return;
         }
-        if (revision !== versionRef.current) throw new Error('The CV changed during review. Please retry the edit.');
-        const selected = plan.apply(accepted);
+        if (!selected) throw new Error('Could not apply changes. Try again.');
         editOutcome = accepted.length === plan.changes.length ? 'applied' : 'mixed';
         data.updatedResume = selected.updatedResume;
         data.updatedLatex = selected.updatedLatex;

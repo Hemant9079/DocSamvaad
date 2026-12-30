@@ -610,17 +610,17 @@ describe('Resume accuracy', () => {
     assert.equal(rejected, undefined);
     assert.equal(reason, 'add_bullet_invented_number');
   });
-  it('counts only AI proposals that produce a reviewable change', async () => {
+  it('issues proposal IDs only for reviewable AI changes', async () => {
     let checks = 0;
-    let edits = 0;
+    let proposals = 0;
     const request = (instruction: string) => runMeteredResumeAssistant(
       { instruction, resumeData: base, activeSection: 'editor', messages: [] },
       async () => { checks++; },
-      async () => { edits++; },
+      async () => { proposals++; return 'test-proposal'; },
     );
     await request('change accent color to navy');
     assert.equal(checks, 0);
-    assert.equal(edits, 0);
+    assert.equal(proposals, 0);
 
     const instruction = 'Rewrite the first bullet at Acme';
     const patch = { type: 'update_bullet', targetId: 'S1.E0.B0' };
@@ -628,13 +628,15 @@ describe('Resume accuracy', () => {
     const rejected = await request(instruction);
     assert.equal(rejected.updatedResume, undefined);
     assert.equal(checks, 1);
-    assert.equal(edits, 0);
+    assert.equal(proposals, 0);
+    assert.equal(rejected.proposalId, undefined);
 
     replies.push({ reply: 'Review', ops: [{ ...patch, text: 'Developed **Java** tools' }] });
     const accepted = await request(instruction);
     assert.ok(accepted.updatedResume);
     assert.equal(checks, 2);
-    assert.equal(edits, 1);
+    assert.equal(proposals, 1);
+    assert.equal(accepted.proposalId, 'test-proposal');
   });
 
   it('falls back to Groq with PII redaction when Gemini returns 503 and skips daily quota on fast-paths', async () => {

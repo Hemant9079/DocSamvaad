@@ -3,7 +3,11 @@ import { structuredResumeToPlainText } from './resume-document.ts';
 import { splitLatexDocument, validateTailoredLatex } from './latex.ts';
 
 export type ReviewChange = { label: string; before: string; after: string };
-export type RequestReview = (changes: ReviewChange[], note?: string) => Promise<number[]>;
+export type RequestReview = (
+  changes: ReviewChange[],
+  note?: string,
+  onApply?: (selection: number[]) => Promise<void>,
+) => Promise<number[]>;
 
 type Edit = {
   updatedResume?: StructuredResume;

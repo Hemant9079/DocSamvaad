@@ -1,6 +1,7 @@
 import { database } from './db';
 import { RequestError } from './private-route';
 import { parseDailyLimit } from './study';
+import type { PoolClient } from 'pg';
 
 const daySeconds = 86_400;
 
@@ -45,11 +46,12 @@ type RateLimitOptions = {
 export async function enforceRateLimit(
   userId: string,
   { bucket, limit, windowSeconds, message }: RateLimitOptions,
+  client: Pick<PoolClient, 'query'> = database(),
 ) {
   const windowMs = windowSeconds * 1000;
   const windowStart = new Date(Math.floor(Date.now() / windowMs) * windowMs);
 
-  const result = await database().query<{ count: number }>(
+  const result = await client.query<{ count: number }>(
     `INSERT INTO api_rate_limit (user_id, bucket, window_start, count)
      VALUES ($1, $2, $3, 1)
      ON CONFLICT (user_id, bucket, window_start)
@@ -71,6 +73,50 @@ export async function enforceRateLimit(
       message ?? 'Too many requests right now. Please wait a moment and try again.',
       429,
     );
+  }
+}
+
+export function editLimitMessage(limit: number) {
+  return `Daily AI editing limit reached (${limit}/day). Quick edits still work — your AI quota resets at midnight UTC.`;
+}
+
+// A separate bucket per proposal lets the existing counter cleanup expire unused IDs.
+export async function createEditProposal(userId: string) {
+  const id = crypto.randomUUID();
+  await database().query(
+    `INSERT INTO api_rate_limit (user_id, bucket, window_start, count)
+     VALUES ($1, $2, now(), 0)`,
+    [userId, 'ai-proposal:' + id],
+  );
+  return id;
+}
+
+export async function applyEditProposal(userId: string, proposalId: string) {
+  const client = await database().connect();
+  try {
+    await client.query('BEGIN');
+    const key = [userId, 'ai-proposal:' + proposalId];
+    const proposal = await client.query<{ count: number }>(
+      `SELECT count FROM api_rate_limit
+       WHERE user_id = $1 AND bucket = $2 AND window_start > now() - interval '24 hours'
+       FOR UPDATE`,
+      key,
+    );
+    if (!proposal.rows.length) throw new RequestError('This proposal has expired. Request a new edit.', 409);
+    // A retry after a lost response must succeed without charging again.
+    if (proposal.rows[0].count === 0) {
+      const { bucket, limit } = dailyLimits().edits;
+      await enforceRateLimit(userId, {
+        bucket, limit, windowSeconds: daySeconds, message: editLimitMessage(limit),
+      }, client);
+      await client.query('UPDATE api_rate_limit SET count = 1 WHERE user_id = $1 AND bucket = $2', key);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
 }
 

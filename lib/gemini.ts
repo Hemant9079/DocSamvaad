@@ -1084,8 +1084,8 @@ function sanitizeStylePatch(raw: unknown): Partial<ResumeStyle> | undefined {
 export async function runMeteredResumeAssistant(
   input: Omit<Parameters<typeof runResumeAssistant>[0], 'beforeAiCall'>,
   checkAllowance: () => Promise<void>,
-  recordEdit: () => Promise<void>,
-): Promise<AssistantResult> {
+  createProposal: () => Promise<string>,
+): Promise<AssistantResult & { proposalId?: string }> {
   let usedAI = false;
   const result = await runResumeAssistant({
     ...input,
@@ -1102,7 +1102,7 @@ export async function runMeteredResumeAssistant(
       style: normalizeResumeStyle(input.style),
       name: input.cvFileName ?? '',
     }, result);
-    if (review.changes.length) await recordEdit();
+    if (review.changes.length) return { ...result, proposalId: await createProposal() };
   }
   return result;
 }
