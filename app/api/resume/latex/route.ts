@@ -24,13 +24,6 @@ async function loadSavedResumePdf(userId: string): Promise<Buffer | undefined> {
 export function POST(request: NextRequest) {
   return privateRoute(request, async (userId) => {
     await enforceRateLimit(userId, { bucket: 'resume-latex', limit: 12, windowSeconds: 600 });
-    const dailyLimit = parseDailyLimit(process.env.RESUME_LATEX_DAILY_LIMIT, 10);
-    await enforceDailyLimit(
-      userId,
-      'resume-latex-daily',
-      dailyLimit,
-      `Daily resume regeneration limit reached (${dailyLimit}/day). Try again after midnight UTC.`,
-    );
     if (Number(request.headers.get('content-length')) > 120_000) {
       throw new RequestError('Input is too large.', 413);
     }
@@ -57,30 +50,12 @@ export function POST(request: NextRequest) {
     const source = typeof payload?.source === 'string' ? payload.source.trim() : '';
     const useUploadedPdf = payload?.useUploadedPdf === true;
     const pdfBytes = useUploadedPdf ? await loadSavedResumePdf(userId) : undefined;
-    if (!source && !pdfBytes) throw new RequestError('Provide your resume text, PDF, or .tex file first.', 400);
+    const structured = payload?.mode === 'structured';
+    const plain = structured && source.includes('\\begin{document}') ? latexToPlainText(source) : source;
+    if (!plain.trim()) throw new RequestError('Provide readable resume text so extracted facts can be checked against the original.', 400);
 
     const style = normalizeResumeStyle(payload?.style);
     const description = typeof payload?.description === 'string' ? payload.description.slice(0, 8_000) : '';
-    const metrics = pdfBytes ? await extractPdfMetrics(pdfBytes) : undefined;
-
-    if (payload?.mode === 'structured') {
-      try {
-        const plain = source.includes('\\begin{document}') ? latexToPlainText(source) : source;
-        const { resumeData, detectedStyle, changesSummary } = await extractStructuredResume(plain, pdfBytes, metrics?.links ?? []);
-        const resolvedStyle = normalizeResumeStyle(metrics?.style ?? detectedStyle ?? style);
-        const latex = renderResumeLatex(resumeData, resolvedStyle);
-        return Response.json({
-          resumeData,
-          style: resolvedStyle,
-          latex,
-          changesSummary,
-          readDirectlyFromPdf: Boolean(pdfBytes?.length),
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Could not convert resume for PDF/DOCX export.';
-        throw new RequestError(message, message.startsWith('Set GEMINI_') ? 503 : 502);
-      }
-    }
 
     const mode = payload?.mode === 'preserve' ? 'preserve' : 'template';
     const fontSize = isLatexFontSize(payload?.fontSize) ? payload.fontSize : '10pt';
@@ -94,12 +69,33 @@ export function POST(request: NextRequest) {
       )].slice(0, 25)
       : [];
 
-    if (payload?.skillsConfirmed !== true) throw new RequestError('Confirm that you have the selected skills before adding them.', 400);
-    if (!keywords.length) {
+    if (!structured && payload?.skillsConfirmed !== true) throw new RequestError('Confirm that you have the selected skills before adding them.', 400);
+    if (!structured && !keywords.length) {
       throw new RequestError('Select at least one missing skill or keyword you actually know.', 400);
     }
 
+    const dailyLimit = parseDailyLimit(process.env.RESUME_LATEX_DAILY_LIMIT, 10);
+    await enforceDailyLimit(
+      userId,
+      'resume-latex-daily',
+      dailyLimit,
+      `Daily resume regeneration limit reached (${dailyLimit}/day). Try again after midnight UTC.`,
+    );
+    const metrics = pdfBytes ? await extractPdfMetrics(pdfBytes) : undefined;
+
     try {
+      if (structured) {
+        const { resumeData, detectedStyle, changesSummary } = await extractStructuredResume(plain, pdfBytes, metrics?.links ?? []);
+        const resolvedStyle = normalizeResumeStyle(metrics?.style ?? detectedStyle ?? style);
+        const latex = renderResumeLatex(resumeData, resolvedStyle);
+        return Response.json({
+          resumeData,
+          style: resolvedStyle,
+          latex,
+          changesSummary,
+          readDirectlyFromPdf: Boolean(pdfBytes?.length),
+        });
+      }
       const result = await tailorLatexResume({
         source,
         mode,
@@ -114,7 +110,8 @@ export function POST(request: NextRequest) {
       const diff = mode === 'preserve' ? buildLineDiff(source, result.latex) : [];
       return Response.json({ ...result, diff });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not regenerate your LaTeX CV.';
+      const fallback = structured ? 'Could not convert resume for PDF/DOCX export.' : 'Could not regenerate your LaTeX CV.';
+      const message = error instanceof Error ? error.message : fallback;
       throw new RequestError(message, message.startsWith('Set GEMINI_') ? 503 : 502);
     }
   });

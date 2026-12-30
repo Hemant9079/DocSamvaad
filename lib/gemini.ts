@@ -16,7 +16,7 @@ import {
   validateStructuredResume,
 } from './resume-document.ts';
 import type { ResumePatchOp, ResumeStyle, StructuredResume } from './resume-document';
-import { hasValidCitations, OFF_TOPIC_NOTES_REPLY } from './study.ts';
+import { hasValidCitations, normalizeCitationMarkers, OFF_TOPIC_NOTES_REPLY } from './study.ts';
 import type { Answer, Citation, Flashcard, QuizQuestion, ResumeReview, SavedTurn, StudyDeckKind } from './study';
 
 const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/';
@@ -234,7 +234,7 @@ function extractTextFromResponse(result: GeminiResponse | null): string {
           mode: 'excerpts',
         };
         if (!rawText || !citations.length) return notFound;
-        const trimmed = rawText.trim();
+        const trimmed = normalizeCitationMarkers(rawText.trim());
         if (!trimmed || /^INSUFFICIENT[.!]?$/i.test(trimmed)) return notFound;
         if (hasValidCitations(trimmed, citations.length)) {
           return {
@@ -243,7 +243,7 @@ function extractTextFromResponse(result: GeminiResponse | null): string {
             mode: 'generated',
           };
         }
-        console.warn('Gemini answer contained no usable citations');
+        console.warn('Generated answer contained no usable citations');
         return notFound;
       }
 
@@ -342,13 +342,22 @@ function extractTextFromResponse(result: GeminiResponse | null): string {
         }
 
         if (groqConfigured()) {
+          let pendingCitation = '';
           const groqText = await streamGroqText({
             systemPrompt: payload.systemInstruction.parts[0].text,
             userPrompt: payload.contents[0].parts[0].text,
             maxTokens: 1024,
             timeoutMs: 18_000,
-            onDelta,
+            onDelta: (chunk) => {
+              const text = pendingCitation + chunk;
+              // Groq can stream the opening bracket, number and closing bracket separately.
+              const partial = text.match(/【[\d\s,–-]*$/);
+              pendingCitation = partial?.[0] ?? '';
+              const ready = text.slice(0, text.length - pendingCitation.length);
+              if (ready) onDelta(normalizeCitationMarkers(ready));
+            },
           });
+          if (pendingCitation) onDelta(pendingCitation);
           if (groqText) return finalizeAnswer(groqText, citations, rewrittenQuery);
         }
         return finalizeAnswer(null, citations, rewrittenQuery);

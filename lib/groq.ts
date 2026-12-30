@@ -54,6 +54,26 @@ export function restorePii(output: string, map: RedactionMap): string {
   return restored;
 }
 
+// Hold only a trailing fragment that could become a known placeholder.
+function pendingPlaceholderLength(text: string, map: RedactionMap): number {
+  // A complete token's closing underscores cannot start another token.
+  let lastEnd = 0;
+  for (const [token] of map) {
+    const index = text.lastIndexOf(token);
+    if (index >= 0) lastEnd = Math.max(lastEnd, index + token.length);
+  }
+  let pending = 0;
+  for (const [token] of map) {
+    for (let length = Math.min(token.length - 1, text.length - lastEnd); length > pending; length--) {
+      if (text.endsWith(token.slice(0, length))) {
+        pending = length;
+        break;
+      }
+    }
+  }
+  return pending;
+}
+
 type GroqResponse = {
   choices?: Array<{
     finish_reason?: string;
@@ -179,6 +199,7 @@ export async function streamGroqText({
     const decoder = new TextDecoder();
     let buffer = '';
     let accumulated = '';
+    let pending = '';
     let emitted = false;
     try {
       while (true) {
@@ -201,12 +222,18 @@ export async function streamGroqText({
             const delta = parsed.choices?.[0]?.delta?.content;
             if (delta) {
               accumulated += delta;
-              emitted = true;
-              onDelta(restorePii(delta, map));
+              pending += delta;
+              const end = pending.length - pendingPlaceholderLength(pending, map);
+              if (end > 0) {
+                emitted = true;
+                onDelta(restorePii(pending.slice(0, end), map));
+                pending = pending.slice(end);
+              }
             }
           }
         }
       }
+      if (pending) onDelta(pending);
       return accumulated ? restorePii(accumulated, map) : null;
     } catch (error) {
       console.warn('Groq stream interrupted', { model, error: error instanceof Error ? error.name : 'Unknown' });

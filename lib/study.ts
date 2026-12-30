@@ -203,11 +203,15 @@ export function normalizeCitationNumbers(raw: string): number[] {
   return numbers;
 }
 
+export function normalizeCitationMarkers(text: string): string {
+  return text.replace(/【\s*(\d+(?:\s*[-–,]\s*\d+)*)\s*】/g, '[$1]');
+}
+
 /** Extracts numeric citation references such as [1], [1, 2], and [1-3]. */
 export function parseCitationNumbers(text: string): number[] {
   const refs: number[] = [];
   const pattern = /\[\s*(\d+(?:\s*[-–,]\s*\d+)*)\s*\]/g;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of normalizeCitationMarkers(text).matchAll(pattern)) {
     refs.push(...normalizeCitationNumbers(match[1]));
   }
   return refs;

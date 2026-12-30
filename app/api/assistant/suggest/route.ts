@@ -3,14 +3,13 @@ import { suggestAssistantPrompt } from '@/lib/gemini';
 import { privateRoute, RequestError } from '@/lib/private-route';
 import { enforceDailyLimit, enforceRateLimit, parseDailyLimit } from '@/lib/rate-limit';
 
-export const runtime = 'nodejs';
+export const runtime = 'nodejs';   
 export const maxDuration = 15;
 
 export function POST(request: NextRequest) {
   return privateRoute(request, async (userId) => {
     try {
       await enforceRateLimit(userId, { bucket: 'ai-assistant-suggest', limit: 60, windowSeconds: 600 });
-      await enforceDailyLimit(userId, 'ai-assistant-suggest-daily', parseDailyLimit(process.env.AI_SUGGEST_DAILY_LIMIT, 120));
     } catch (error) {
       if (error instanceof RequestError && error.status === 429) {
         return Response.json({ suggestion: '' });
@@ -40,6 +39,7 @@ export function POST(request: NextRequest) {
     );
 
     try {
+      await enforceDailyLimit(userId, 'ai-assistant-suggest-daily', parseDailyLimit(process.env.AI_SUGGEST_DAILY_LIMIT, 120));
       const suggestion = await suggestAssistantPrompt({
         prefix,
         sections: cleanList(payload?.sections, 10),

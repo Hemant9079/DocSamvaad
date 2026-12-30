@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { streamGroqText } from '../lib/groq.ts';
 import {
   chunksFrom,
   compareResume,
@@ -11,11 +12,42 @@ import {
   isStudyDeckKind,
   isUuid,
   normalizeCitationNumbers,
+  normalizeCitationMarkers,
   parseCitationNumbers,
   safeFileSlug,
 } from '../lib/study.ts';
 
+it('restores Groq placeholders across deltas before displaying contact details', async (t) => {
+  const previousKey = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = 'test';
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previousKey;
+  });
+  const chunks = ['Email: ', ...'__EMAIL_0__', '__PHONE_', '1__', ' end_'];
+  const events = chunks.map(content => {
+    const data = JSON.stringify({ choices: [{ delta: { content } }] });
+    return `data: ${data}\n\n`;
+  });
+  t.mock.method(globalThis, 'fetch', async () => new Response(events.join('')));
+  const visible: string[] = [];
+  const result = await streamGroqText({
+    systemPrompt: '',
+    userPrompt: 'user@example.com +1-555-123-4567',
+    onDelta: chunk => visible.push(chunk),
+  });
+  assert.deepEqual(visible, ['Email: ', 'user@example.com', '+1-555-123-4567', ' end', '_']);
+  assert.equal(visible.join(''), result);
+});
+
 describe('citation parsing', () => {
+  it('accepts numeric corner brackets while preserving bounds and ordinary text', () => {
+    assert.equal(normalizeCitationMarkers('【1】 and 【2–3】 【note】'), '[1] and [2–3] 【note】');
+    assert.deepEqual(parseCitationNumbers('【1】 [2] 【3, 4】'), [1, 2, 3, 4]);
+    assert.equal(hasValidCitations('Answer 【1】', 1), true);
+    assert.equal(hasValidCitations('Answer 【2】', 1), false);
+  });
+
   it('parses single, repeated, comma-separated, and ranged citations', () => {
     assert.deepEqual(parseCitationNumbers('Fact [1]. Another [2][3].'), [1, 2, 3]);
     assert.deepEqual(parseCitationNumbers('Combined [1, 2, 4].'), [1, 2, 4]);
