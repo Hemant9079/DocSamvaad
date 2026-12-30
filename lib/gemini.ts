@@ -1,4 +1,5 @@
 import { callGroqText, groqConfigured, streamGroqText } from './groq.ts';
+import { planReview } from './resume-review.ts';
 import { checkedPatches, correctField, exactChange, groundedExtraction, lockedBody, restoreSourceBullets } from './resume-accuracy.ts';
 import { reassembleLatexDocument, splitLatexDocument, validateTailoredLatex } from './latex.ts';
 import type { LatexFontSize } from './latex';
@@ -1080,6 +1081,32 @@ function sanitizeStylePatch(raw: unknown): Partial<ResumeStyle> | undefined {
   return Object.keys(patch).length ? patch : undefined;
 }
 
+export async function runMeteredResumeAssistant(
+  input: Omit<Parameters<typeof runResumeAssistant>[0], 'beforeAiCall'>,
+  checkAllowance: () => Promise<void>,
+  recordEdit: () => Promise<void>,
+): Promise<AssistantResult> {
+  let usedAI = false;
+  const result = await runResumeAssistant({
+    ...input,
+    beforeAiCall: async () => {
+      await checkAllowance();
+      usedAI = true;
+    },
+  });
+  if (usedAI) {
+    const review = planReview({
+      resume: input.resumeData ?? result.originalResume,
+      text: input.plainResume ?? '',
+      latex: input.latexSource ?? '',
+      style: normalizeResumeStyle(input.style),
+      name: input.cvFileName ?? '',
+    }, result);
+    if (review.changes.length) await recordEdit();
+  }
+  return result;
+}
+
 export async function runResumeAssistant({
   instruction,
   activeSection,
@@ -1115,10 +1142,10 @@ export async function runResumeAssistant({
 }): Promise<AssistantResult> {
   const preserveMode = latexMode === 'preserve' && Boolean(latexSource?.trim());
   const latexParts = preserveMode && latexSource ? splitLatexDocument(latexSource) : null;
-  let quotaConsumed = false;
-  const chargeQuota = async () => {
-    if (!quotaConsumed && beforeAiCall) {
-      quotaConsumed = true;
+  let checkedAllowance = false;
+  const checkAllowance = async () => {
+    if (!checkedAllowance && beforeAiCall) {
+      checkedAllowance = true;
       await beforeAiCall();
     }
   };
@@ -1151,7 +1178,7 @@ export async function runResumeAssistant({
   const editing = /\b(add|update|change|replace|edit|rewrite|improve|shorten|fix|correct|highlight|bold|remove|delete|tailor|polish|reword|convert|generate|create)\b/i.test(instruction);
   let originalResume: StructuredResume | undefined;
   if (!preserveMode && !resumeData && plainResume?.trim() && editing) {
-    await chargeQuota();
+    await checkAllowance();
     // Establish an independent baseline before giving the assistant an editing instruction.
     originalResume = resumeData = (await extractStructuredResume(plainResume, pdfBytes, pdfLinks)).resumeData;
   }
@@ -1476,7 +1503,7 @@ export async function runResumeAssistant({
     },
   };
 
-  await chargeQuota();
+  await checkAllowance();
 
   const assistantSystemText = [
           'You are DocSamvaad AI Assistant — a fast, accurate resume editor and workspace copilot.',

@@ -54,8 +54,9 @@ export async function enforceRateLimit(
      VALUES ($1, $2, $3, 1)
      ON CONFLICT (user_id, bucket, window_start)
      DO UPDATE SET count = api_rate_limit.count + 1
+     WHERE api_rate_limit.count < $4
      RETURNING count`,
-    [userId, bucket, windowStart.toISOString()],
+    [userId, bucket, windowStart.toISOString(), limit],
   );
 
   // Best-effort opportunistic pruning (~2% of calls), keeping 2 days so daily UTC windows stay intact.
@@ -65,7 +66,7 @@ export async function enforceRateLimit(
     ).catch(() => {});
   }
 
-  if ((result.rows[0]?.count ?? 0) > limit) {
+  if (!result.rows.length || result.rows[0].count > limit) {
     throw new RequestError(
       message ?? 'Too many requests right now. Please wait a moment and try again.',
       429,

@@ -1,10 +1,10 @@
 import type { NextRequest } from 'next/server';
 import { database } from '@/lib/db';
-import { runResumeAssistant } from '@/lib/gemini';
+import { runMeteredResumeAssistant } from '@/lib/gemini';
 import type { AssistantHistoryMessage, AssistantRagSource } from '@/lib/gemini';
 import { extractPdfMetrics } from '@/lib/pdf-style';
 import { privateRoute, RequestError } from '@/lib/private-route';
-import { dailyLimits, enforceDailyLimit, enforceRateLimit } from '@/lib/rate-limit';
+import { dailyLimits, dailyUsage, enforceDailyLimit, enforceRateLimit } from '@/lib/rate-limit';
 import { normalizeResumeStyle, validateStructuredResume } from '@/lib/resume-document';
 import type { ResumeStyle } from '@/lib/resume-document';
 import { MAX_PDF_BYTES } from '@/lib/study';
@@ -105,7 +105,8 @@ export function POST(request: NextRequest) {
 
     try {
       const { bucket, limit: dailyLimit } = dailyLimits().edits;
-      const result = await runResumeAssistant({
+      const limitMessage = `Daily AI editing limit reached (${dailyLimit}/day). Quick edits still work — your AI quota resets at midnight UTC.`;
+      const result = await runMeteredResumeAssistant({
         instruction,
         activeSection,
         messages,
@@ -123,13 +124,12 @@ export function POST(request: NextRequest) {
         pdfBytes,
         pdfLinks: metrics?.links ?? [],
         ragSources,
-        beforeAiCall: () => enforceDailyLimit(
-          userId,
-          bucket,
-          dailyLimit,
-          `Daily AI editing limit reached (${dailyLimit}/day). Quick edits still work — your AI quota resets at midnight UTC.`,
-        ),
-      });
+      }, async () => {
+        const usage = await dailyUsage(userId);
+        if (usage.limits.find(item => item.key === 'edits')?.remaining === 0) {
+          throw new RequestError(limitMessage, 429);
+        }
+      }, () => enforceDailyLimit(userId, bucket, dailyLimit, limitMessage));
 
       return Response.json({
         ...result,

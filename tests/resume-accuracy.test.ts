@@ -3,7 +3,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import { checkedPatches, groundedExtraction, lockedBody } from '../lib/resume-accuracy.ts';
 import { redactPii, restorePii } from '../lib/groq.ts';
 import { parseDailyLimit } from '../lib/study.ts';
-import { extractStructuredResume, runResumeAssistant, suggestAssistantPrompt, tailorLatexResume } from '../lib/gemini.ts';
+import { extractStructuredResume, runMeteredResumeAssistant, runResumeAssistant, suggestAssistantPrompt, tailorLatexResume } from '../lib/gemini.ts';
 import { normalizeEntryLayout, parseResumeTextFallback, repairBrokenHyphens } from '../lib/resume-document.ts';
 
 const source = [
@@ -610,6 +610,33 @@ describe('Resume accuracy', () => {
     assert.equal(rejected, undefined);
     assert.equal(reason, 'add_bullet_invented_number');
   });
+  it('counts only AI proposals that produce a reviewable change', async () => {
+    let checks = 0;
+    let edits = 0;
+    const request = (instruction: string) => runMeteredResumeAssistant(
+      { instruction, resumeData: base, activeSection: 'editor', messages: [] },
+      async () => { checks++; },
+      async () => { edits++; },
+    );
+    await request('change accent color to navy');
+    assert.equal(checks, 0);
+    assert.equal(edits, 0);
+
+    const instruction = 'Rewrite the first bullet at Acme';
+    const patch = { type: 'update_bullet', targetId: 'S1.E0.B0' };
+    replies.push({ reply: 'Review', ops: [{ ...patch, text: 'Built **Java** tools for 500 customers' }] });
+    const rejected = await request(instruction);
+    assert.equal(rejected.updatedResume, undefined);
+    assert.equal(checks, 1);
+    assert.equal(edits, 0);
+
+    replies.push({ reply: 'Review', ops: [{ ...patch, text: 'Developed **Java** tools' }] });
+    const accepted = await request(instruction);
+    assert.ok(accepted.updatedResume);
+    assert.equal(checks, 2);
+    assert.equal(edits, 1);
+  });
+
   it('falls back to Groq with PII redaction when Gemini returns 503 and skips daily quota on fast-paths', async () => {
     const raw = 'Email hkumar@example.org Phone +91-9079600236 LinkedIn linkedin.com/in/demo-user Dates 2023 - 2027';
     const { redacted, map } = redactPii(raw);
